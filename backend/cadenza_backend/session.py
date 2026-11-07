@@ -24,6 +24,8 @@ from cadenza_backend.contracts_bridge import Ledger, new_session_id
 from cadenza_backend.ledger_store import LedgerStore
 
 if TYPE_CHECKING:
+    from cadenza_backend.multipart_plans import PendingMultipartPlan
+    from cadenza_backend.multipart_commands import MultipartRun
     from cadenza_backend.part_views import SourceView
     from cadenza_backend.edit_preview import PendingPreview
     from cadenza_backend.sketch_drafts import PendingDraft
@@ -62,6 +64,8 @@ class Session:
     source_view: SourceView | None = None
     preview: PendingPreview | None = None
     draft: PendingDraft | None = None
+    multipart_run: MultipartRun | None = None
+    multipart_plan: PendingMultipartPlan | None = None
 
     def __post_init__(self):
         self.logger = SessionLogger(self.id)

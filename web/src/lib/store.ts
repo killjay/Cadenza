@@ -7,7 +7,7 @@
  * camera moves. The viewport is a ref (see components/Viewport.tsx); the store
  * holds only what the UI has to draw.
  *
- * The ledger is NOT patched locally either. It is server-authoritative — the
+ * The ledger is NOT patched locally either. It is server-authoritative â€” the
  * store adopts whatever `ledger.updated` carries and never edits it in place.
  */
 import { create } from "zustand";
@@ -27,6 +27,10 @@ import { commandAvailable, simpleFeature, isPattern, patternReason, requestNumer
 import type { GearCapabilitiesResponse } from "./types";
 import { gearReason } from "./gear";
 import { revolveReason } from "./revolve";
+import type { EdgeCandidate, EdgeReference } from "./types";
+import type { MultipartPlan } from "./types";
+import { emptyMultipart } from "./multipart";
+import type { MultipartState } from "./multipart";
 
 export interface ConvItem {
   id: string;
@@ -86,6 +90,35 @@ const samePath = (a?: string[] | null, b?: string[] | null) => JSON.stringify(a 
 let workerQueue: Promise<void> = Promise.resolve();
 
 interface State {
+  multipart: MultipartState;
+  openMultipart: () => void;
+  discoverMultipart: () => void;
+  setMultipartBrief: (brief: string) => void;
+  promptMultipart: (text: string) => boolean;
+  reviseMultipart: (plan: MultipartPlan) => void;
+  decideMultipart: (action: "generate" | "discard") => void;
+  cancelMultipart: () => void;
+  postBoreAvailable: boolean;
+  postBoreDiscovery: string | null;
+  startPostBorePrompt: (ledgerId: string, postId: string) => void;
+  hollowBossAvailable: boolean;
+  hollowBossDiscovery: string | null;
+  startFloorBossPrompt: (ledgerId: string, hollowId: string) => void;
+  hollowHoleAvailable: boolean;
+  hollowHoleDiscovery: string | null;
+  startFloorHolePrompt: (ledgerId: string, hollowId: string) => void;
+  hollowAvailable: boolean;
+  hollowDiscovery: string | null;
+  startHollowPrompt: (ledgerId: string, opening: import("./types").HollowOpeningReference) => void;
+  chamferAvailable: boolean;
+  chamferDiscovery: string | null;
+  edgeAvailable: boolean;
+  edgeVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  edgeDiscovery: string | null;
+  edgeView: { id: string; ledgerId: string; key: string; candidates: EdgeCandidate[]; selected: string | null; loading: boolean; error: string | null } | null;
+  setEdgeMode: (ledgerId: string | null) => void;
+  selectEdge: (id: string | null) => void;
+  startEdgePrompt: (ledgerId: string, edge: EdgeReference, operation?: "fillet" | "chamfer") => void;
   assemblyPromptCapabilities: AssemblyPromptCapabilitiesResponse | null;
   assemblyPromptDiscovery: string | null;
   assemblyPromptTarget: AssemblyPromptContext | null;
@@ -120,7 +153,7 @@ interface State {
   primaryLedgerId: string | null;
   partCapabilities: PartCapabilitiesResponse | null;
   partDiscovery: string | null;
-  partVersion: 1 | 2;
+  partVersion: 1 | 2 | 3;
   gearCapabilities: GearCapabilitiesResponse | null;
   gearDiscovery: string | null;
   partRequest: string | null;
@@ -159,8 +192,8 @@ interface State {
   submitFeaturePrompt: (text: string) => boolean;
   capabilities: CapabilitiesResponse | null;
   capabilityRequest: string | null;
-  capabilityVersion: 1 | 2;
-  previewFeatureCommand: (ledgerId: string, operations: CommandOperation[]) => void;
+  capabilityVersion: 1 | 2 | 3;
+  previewFeatureCommand: (ledgerId: string, operations: CommandOperation[]) => string | undefined;
   draft: SketchDraft | null;
   draftProposal: DraftProposal | null;
   promptSketch: (text: string, reply?: boolean) => void;
@@ -246,13 +279,144 @@ interface State {
 function validFeatureTarget(state: State, target: FeaturePromptTarget): boolean {
   const ledger = state.ledgers[target.ledgerId];
   return target.sessionId === state.sessionId && target.revision === state.sessionRevision && !!ledger && !ledger.assembly
+    && (!target.postBoreTarget || state.postBoreAvailable && target.postBoreGeneration === state.geometryGeneration
+      && target.ledgerId === (state.selectedSourceId ?? state.primaryLedgerId) && samePath(target.componentPath,state.selectedSourcePath)
+      && ledger.features.some(f => f.id === target.postBoreTarget!.post_feature_id && f.kind === "hollow_floor_boss" && !f.suppressed))
+    && (!target.hollowBossTarget || state.hollowBossAvailable && target.hollowBossGeneration === state.geometryGeneration
+      && target.ledgerId === (state.selectedSourceId ?? state.primaryLedgerId) && samePath(target.componentPath, state.selectedSourcePath)
+      && ledger.features.some(f => f.id === target.hollowBossTarget!.hollow_feature_id && f.kind === "hollow" && !f.suppressed))
+    && (!target.hollowFloorTarget || state.hollowHoleAvailable && target.hollowFloorGeneration === state.geometryGeneration
+      && target.ledgerId === (state.selectedSourceId ?? state.primaryLedgerId) && samePath(target.componentPath, state.selectedSourcePath)
+      && ledger.features.some(f => f.id === target.hollowFloorTarget!.hollow_feature_id && f.kind === "hollow" && !f.suppressed))
+    && (!target.hollowOpening || state.hollowAvailable && target.hollowGeneration === state.geometryGeneration && target.ledgerId === state.selectedSourceId && samePath(target.componentPath, state.selectedSourcePath))
+    && (!target.edge || state.edgeAvailable && target.edge.version <= state.edgeVersion && (target.edge.version !== 6 || target.edgeOperation === "chamfer") && (target.edgeOperation !== "chamfer" || state.chamferAvailable) && target.edgeGeneration === state.geometryGeneration && target.ledgerId === (state.selectedSourceId ?? state.primaryLedgerId))
     && (!target.featureId || ledger.features.some(feature => feature.id === target.featureId))
     && (!target.componentPath || (target.ledgerId === state.selectedSourceId && samePath(target.componentPath, state.selectedSourcePath)
       && assemblyRows(state.ledgers, state.primaryLedgerId ?? "").some(row => row.path === target.componentPath!.join("/")
         && row.source?.project_id === target.ledgerId)));
 }
 
+function edgeViewKey(state: State): string {
+  return JSON.stringify([state.sessionId, state.sessionRevision, state.geometryGeneration, state.selectedSourceId, state.selectedSourcePath]);
+}
+
+function multipartBlocksPrompt(state: State): boolean {
+  if (!state.multipart.active) return false;
+  state.say({ kind: "status", text: "Finish or discard the multipart plan before using another AI action." });
+  window.dispatchEvent(new Event("cadenza:multipart"));
+  return true;
+}
+
 export const useStore = create<State>((set, get) => ({
+  multipart: emptyMultipart(),
+  openMultipart() {
+    const s = get();
+    if (s.multipart.active) { window.dispatchEvent(new Event("cadenza:multipart")); return; }
+    if (s.busy || s.preview || s.draft || s.draftStarting || s.sourceLoading || s.faceAttachment || s.model?.source === "local"
+      || s.connection !== "open" || !s.primaryLedgerId || !requestNumericDraftDiscard(window)) return;
+    const mode = s.ledgers[s.primaryLedgerId]?.assembly ? "add_group" : "initialize";
+    set({ multipart: { ...emptyMultipart(), active: true, mode }, featurePromptTarget: null, featurePromptBlocked: false,
+      assemblyPromptTarget: null, assemblyPromptBlocked: false, newPartName: null, selections: [], promptOpen: false });
+    get().discoverMultipart();
+    window.dispatchEvent(new Event("cadenza:multipart"));
+  },
+  discoverMultipart() {
+    const s = get();
+    if (!s.multipart.active || s.connection !== "open" || !s.primaryLedgerId) return;
+    const id = `mp_cap_${nextId()}`;
+    set({ multipart: { ...s.multipart, discovery: id, capabilities: null } });
+    if (!socket.sendWhenOpen({ type: "design.multipart.prompt.capabilities", message_id: id,
+      primary_ledger_id: s.primaryLedgerId, base_revision: s.sessionRevision }))
+      set({ multipart: { ...get().multipart, discovery: null, error: "Connection unavailable. Reconnect before planning." } });
+  },
+  setMultipartBrief(brief) { set({ multipart: { ...get().multipart, brief } }); },
+  promptMultipart(text) {
+    const s = get(), m = s.multipart, prompt = text.trim();
+    const question = m.response?.result.kind === "clarification" && m.phase !== "stale" ? m.response : null;
+    if (!m.active || m.request || m.phase === "stale" || s.busy || s.preview || s.draft || s.draftStarting || s.sourceLoading
+      || s.attaching || s.connection !== "open" || !s.primaryLedgerId || !prompt || prompt.length > s.limits.max_prompt_chars
+      || (m.response && !question) || (!question && !m.capabilities?.available)
+      || (!question && s.attachments.length > 0 && !m.capabilities?.vision_available)) return false;
+    const id = `mp_${nextId()}`;
+    set({ multipart: { ...m, request: { id, kind: "prompt" }, phase: "planning", error: null, brief: question ? m.brief : prompt },
+      busy: true, phase: "Planning parts and assembly" });
+    if (!socket.sendWhenOpen({ type: "design.multipart.prompt", message_id: id, primary_ledger_id: s.primaryLedgerId,
+      base_revision: s.sessionRevision, mode: m.mode, prompt,
+      ...(question ? { reply_to: question.plan_id } : { images: s.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) }) })) {
+      set({ multipart: { ...m, error: "Connection unavailable. Your request was not sent." }, busy: false, phase: null }); return false;
+    }
+    get().say({ kind: "user", text: prompt, images: question ? undefined : s.attachments.map(a => a.previewUrl) });
+    return true;
+  },
+  reviseMultipart(plan) {
+    const s = get(), m = s.multipart, response = m.response;
+    if (!response || response.result.kind !== "ready" || !m.capabilities?.can_revise || m.phase !== "ready" || m.request
+      || s.busy || s.preview || s.draft || s.draftStarting || s.connection !== "open" || response.base_revision !== s.sessionRevision) return;
+    const id = `mp_${nextId()}`;
+    set({ multipart: { ...m, request: { id, kind: "revise" }, phase: "validating", error: null }, busy: true, phase: "Validating plan changes" });
+    if (!socket.sendWhenOpen({ type: "design.multipart.plan.revise", message_id: id, primary_ledger_id: response.primary_ledger_id,
+      base_revision: response.base_revision, plan_id: response.plan_id, plan }))
+      set({ multipart: { ...m, error: "Connection unavailable. Your changes were not sent." }, busy: false, phase: null });
+  },
+  decideMultipart(action) {
+    const s = get(), m = s.multipart, response = m.response;
+    if (m.request || s.busy || s.preview || s.connection !== "open") return;
+    if (!response) {
+      if (action === "discard") { get().clearAttachments(); set({ multipart: emptyMultipart() }); }
+      return;
+    }
+    if (action === "generate" && (response.result.kind !== "ready" || m.phase !== "ready" || s.draft || s.draftStarting
+      || response.base_revision !== s.sessionRevision || response.primary_ledger_id !== s.primaryLedgerId)) return;
+    const id = `mp_${nextId()}`;
+    set({ multipart: { ...m, request: { id, kind: action }, phase: action === "generate" ? "generating" : m.phase, error: null },
+      busy: true, phase: action === "generate" ? "Generating multipart preview" : "Discarding multipart plan" });
+    if (!socket.sendWhenOpen({ type: "design.multipart.plan.decision", message_id: id, primary_ledger_id: response.primary_ledger_id,
+      base_revision: response.base_revision, plan_id: response.plan_id, action }))
+      set({ multipart: { ...m, error: "Connection unavailable. Your decision was not sent." }, busy: false, phase: null });
+  },
+  cancelMultipart() {
+    const s = get(), m = s.multipart;
+    if (!m.request || !["prompt", "generate"].includes(m.request.kind) || m.cancelId || s.connection !== "open") return;
+    const id = `mp_cancel_${nextId()}`;
+    set({ multipart: { ...m, cancelId: id, phase: "cancelling" } });
+    if (!socket.sendWhenOpen({ type: "design.multipart.cancel", message_id: id, request_id: m.request.id }))
+      set({ multipart: { ...m, error: "Connection unavailable. Waiting for the operation to finish or disconnect." } });
+  },
+  postBoreAvailable: false, postBoreDiscovery: null,
+  hollowBossAvailable: false, hollowBossDiscovery: null,
+  hollowHoleAvailable: false, hollowHoleDiscovery: null,
+  hollowAvailable: false, hollowDiscovery: null,
+  chamferAvailable: false, chamferDiscovery: null,
+  edgeAvailable: false, edgeVersion: 1, edgeDiscovery: null, edgeView: null,
+  setEdgeMode(ledgerId) {
+    const state = get();
+    if (!requestNumericDraftDiscard(window)) return;
+    if (ledgerId === null) { set({ edgeView: null }); return; }
+    if (!state.edgeAvailable || state.busy || state.preview || state.draft || state.draftStarting || state.faceAttachment
+      || state.sourceLoading || state.connection !== "open" || state.model?.source === "local"
+      || state.model?.revision !== state.sessionRevision || state.model.pickMs === undefined
+      || ledgerId !== (state.selectedSourceId ?? state.primaryLedgerId) || state.ledgers[ledgerId]?.assembly) return;
+    const id = `edge_${nextId()}`;
+    set({ selections: [], edgeView: { id, ledgerId, key: edgeViewKey(state), candidates: [], selected: null, loading: true, error: null } });
+    socket.send({ type: "design.edge.candidates", message_id: id, ledger_id: ledgerId, base_revision: state.sessionRevision,
+      ...(state.edgeVersion > 1 ? { reference_version: state.edgeVersion } : {}) });
+  },
+  selectEdge(id) {
+    const view = get().edgeView;
+    if (!view || view.loading || !view.candidates.some(c => c.id === id) && id !== null) return;
+    if (!requestNumericDraftDiscard(window)) return;
+    set({ edgeView: { ...view, selected: view.selected === id ? null : id } });
+  },
+  startEdgePrompt(ledgerId, edge, operation = "fillet") {
+    if (multipartBlocksPrompt(get())) return;
+    if (edge.version === 6 && operation !== "chamfer") return;
+    if (!get().edgeAvailable || edge.version > get().edgeVersion || (operation === "chamfer" && !get().chamferAvailable)) return;
+    const previous = get().featurePromptTarget;
+    get().startFeaturePrompt(ledgerId);
+    const target = get().featurePromptTarget;
+    if (target !== previous && target?.ledgerId === ledgerId && !target.featureId)
+      set({ featurePromptTarget: { ...target, edge, edgeOperation: operation, edgeGeneration: get().geometryGeneration } });
+  },
   explicitSourceScope: false, featurePromptBlocked: false,
   invalidateFeaturePrompt() {
     set(s => ({ featurePromptTarget: null, featurePromptBlocked: s.featurePromptBlocked || !!s.featurePromptTarget }));
@@ -270,6 +434,7 @@ export const useStore = create<State>((set, get) => ({
       assemblyPromptTarget: null, assemblyPromptBlocked: s.assemblyPromptBlocked || !!s.assemblyPromptTarget }));
   },
   startAssemblyPrompt(target) {
+    if (multipartBlocksPrompt(get())) return;
     const state = get(), cap = state.assemblyPromptCapabilities;
     if (state.busy || state.preview || state.draft || state.draftStarting || state.sourceLoading) return;
     if (!target) {
@@ -289,6 +454,7 @@ export const useStore = create<State>((set, get) => ({
     window.dispatchEvent(new CustomEvent("cadenza:revise", { detail: "" }));
   },
   submitAssemblyPrompt(text) {
+    if (multipartBlocksPrompt(get())) return false;
     const state = get(), cap = state.assemblyPromptCapabilities, context = state.assemblyPromptTarget, prompt = text.trim();
     if (!context || !cap?.available || (state.assemblyCapabilities?.version ?? 1) < 2 || !state.primaryLedgerId || !state.sessionId
       || state.connection !== "open" || state.busy || state.preview || state.draft || state.draftStarting
@@ -312,10 +478,10 @@ export const useStore = create<State>((set, get) => ({
   assemblyCapabilities: null, assemblyDiscovery: null, assemblyRequest: null, assemblySelection: null,
   assemblyOwnerId: null, assemblyOwnerPath: [], assemblyVersion: 4, faceAttachment: null,
   independenceDraft: null, independenceApply: null, independentResult: null,
-  primaryLedgerId: null, partCapabilities: null, partDiscovery: null, partVersion: 2, partRequest: null, newPartName: null,
+  primaryLedgerId: null, partCapabilities: null, partDiscovery: null, partVersion: 3, partRequest: null, newPartName: null,
   selectedSourceId: null, selectedSourcePath: null, sourceRequest: null, sourceView: null, sourceLoading: false, sourceError: null,
   sourceContextWarning: null, showContext: true, toggleContext: () => set(s => ({ showContext: !s.showContext })),
-  capabilities: null, capabilityRequest: null, capabilityVersion: 2,
+  capabilities: null, capabilityRequest: null, capabilityVersion: 3,
   patternCapabilities: null, patternDiscovery: null, gearCapabilities: null, gearDiscovery: null,
   sourceFaceAvailable: false, interference: null,
   featurePromptAvailable: false, featurePromptDiscovery: null, featurePromptRequest: null, featurePromptTarget: null,
@@ -598,12 +764,12 @@ export const useStore = create<State>((set, get) => ({
     const state = get();
     if (!state.partCapabilities || state.sourceLoading || state.busy || state.preview || state.draft
       || state.draftStarting || state.connection !== "open" || !name.trim() || !operations.length) return;
-    if (operations.some(op => op.op === "add_gear" && (state.partCapabilities?.version !== 2 || !state.gearCapabilities)
-      || op.op === "add_revolve" && (state.partCapabilities?.version !== 2 || !state.capabilities?.revolve))) return;
+    if (operations.some(op => op.op === "add_gear" && ((state.partCapabilities?.version !== 2 && state.partCapabilities?.version !== 3) || !state.gearCapabilities)
+      || op.op === "add_revolve" && ((state.partCapabilities?.version !== 2 && state.partCapabilities?.version !== 3) || !state.capabilities?.revolve))) return;
     const messageId = `part_${nextId()}`;
     set({ interference: null, partRequest: messageId, busy: true, phase: "Building new part preview", previewInput: null });
     socket.send({ type: "design.part.create", message_id: messageId, base_revision: state.sessionRevision,
-      name: name.trim(), operations, ...(state.partCapabilities.version === 2 ? { creation_version: 2 } : {}) });
+      name: name.trim(), operations, ...(state.partCapabilities.version >= 2 ? { creation_version: 2 } : {}) });
   },
 
   renamePart(ledgerId, name) {
@@ -619,6 +785,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   startPartPrompt(name) {
+    if (multipartBlocksPrompt(get())) return;
     const state = get();
     if (state.faceAttachment || state.sourceLoading || state.busy || state.preview || state.draft || state.draftStarting) return;
     if (!requestNumericDraftDiscard(window)) return;
@@ -627,6 +794,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   submitPartPrompt(text) {
+    if (multipartBlocksPrompt(get())) return false;
     const state = get(), prompt = text.trim();
     if (!state.partCapabilities || !state.newPartName || !state.agentsAvailable || state.sourceLoading
       || state.busy || state.preview || state.draft || state.draftStarting || state.connection !== "open"
@@ -636,7 +804,8 @@ export const useStore = create<State>((set, get) => ({
       previewInput: { selections: [], attachments: state.attachments, activeLedgerIds: state.activeLedgerIds,
         newPartName: state.newPartName } });
     socket.send({ type: "design.part.prompt", message_id: messageId, base_revision: state.sessionRevision,
-      name: state.newPartName, prompt, ...(state.partCapabilities.version === 2 && state.gearCapabilities && state.capabilities?.revolve ? { creation_version: 2 } : {}), images: state.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) });
+      name: state.newPartName, prompt, ...(state.partCapabilities.version >= 2 && state.gearCapabilities && state.capabilities?.revolve
+        ? { creation_version: state.partCapabilities.version === 3 && state.patternCapabilities ? 3 : 2 } : {}), images: state.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) });
     get().say({ kind: "user", text: `New part ${state.newPartName}: ${prompt}`, images: state.attachments.map(a => a.previewUrl) });
     return true;
   },
@@ -661,7 +830,7 @@ export const useStore = create<State>((set, get) => ({
       set({ kernel: { state: "failed", error: message } });
       socket.sendLog("error", "OCCT kernel boot failed", { error: message });
       // Not fatal: the server's spatial probe is authoritative anyway, and the
-      // kernel is only a latency cache in front of it (ARCHITECTURE.md §4).
+      // kernel is only a latency cache in front of it (ARCHITECTURE.md Â§4).
       get().say({
         kind: "status",
         text: `occt-wasm unavailable (${message}). Face picking falls back to the server.`,
@@ -682,6 +851,9 @@ export const useStore = create<State>((set, get) => ({
             set({ draft: null, draftProposal: null, draftEntityId: null, draftFocus: null, draftRequest: null, draftStarting: false, draftError: null, busy: false, phase: null });
           }
           if (state !== "open") {
+            const m = get().multipart;
+            if (m.active) set({ multipart: { ...emptyMultipart(), active: true, brief: m.brief, mode: m.mode,
+              error: "Connection changed. Review a fresh plan before generating." }, ...(m.request ? { busy: false, phase: null } : {}) });
             get().invalidateFeaturePrompt();
             set({ explicitSourceScope: false });
             set({ interference: null, sourceFaceAvailable: false });
@@ -692,7 +864,7 @@ export const useStore = create<State>((set, get) => ({
             set({ assemblyCapabilities: null, assemblyDiscovery: null, assemblyRequest: null, assemblySelection: null,
               assemblyOwnerId: null, assemblyOwnerPath: [], assemblyVersion: 4, faceAttachment: null,
               independenceDraft: null, independenceApply: null, independentResult: null,
-              partCapabilities: null, partDiscovery: null, partVersion: 2, partRequest: null, newPartName: null,
+              partCapabilities: null, partDiscovery: null, partVersion: 3, partRequest: null, newPartName: null,
               selectedSourceId: null, selectedSourcePath: null, sourceContextWarning: null, sourceRequest: null, sourceView: null, sourceLoading: false, sourceError: null });
           }
           if (state !== "open") previewRequest++;
@@ -708,6 +880,87 @@ export const useStore = create<State>((set, get) => ({
   },
 
   onFrame(frame) {
+    const mp = get().multipart;
+    const mpId = "message_id" in frame ? frame.message_id : null;
+    if (frame.type.startsWith("design.multipart.") || mpId?.startsWith("mp_")) {
+      const s = get();
+      if (!mp.active || s.connection !== "open") return;
+      if (mpId === mp.discovery) {
+        if (frame.type === "design.multipart.prompt.capabilities" && frame.primary_ledger_id === s.primaryLedgerId
+          && frame.base_revision === s.sessionRevision)
+          set({ multipart: { ...mp, discovery: null, capabilities: frame, error: null } });
+        else if (frame.type === "error") set({ multipart: { ...mp, discovery: null, error: "Multipart planning is unavailable on this server." } });
+        return;
+      }
+      if (mpId === mp.cancelId && frame.type === "error") {
+        // Publication can win the cancellation race. Keep the resulting preview cancellable.
+        set({ multipart: { ...mp, cancelId: null, phase: s.preview ? "preview" : mp.request?.kind === "generate" ? "generating" : mp.phase,
+          error: frame.message } });
+        return;
+      }
+      if (!mp.request || mpId !== mp.request.id) return;
+      if (frame.type === "design.multipart.plan") {
+        if (frame.primary_ledger_id !== s.primaryLedgerId || frame.base_revision !== s.sessionRevision
+          || !["prompt", "revise"].includes(mp.request.kind)
+          || (mp.request.kind === "revise" && frame.revised_from !== mp.response?.plan_id)) return;
+        set({ multipart: { ...mp, response: frame.result.kind === "unsupported" ? null : frame, request: null, cancelId: null,
+          phase: frame.result.kind === "unsupported" ? "failed" : frame.result.kind, error: frame.result.kind === "unsupported" ? frame.result.reason : null },
+          busy: false, phase: null });
+        get().say({ kind: "assistant", text: frame.result.kind === "clarification" ? frame.result.question
+          : frame.result.kind === "unsupported" ? frame.result.reason : "Your parts and assembly plan is ready. Open Plan to review it before generating." });
+        return;
+      }
+      if (frame.type === "design.multipart.planning.status" || frame.type === "design.multipart.status") {
+        if (frame.phase === "discarded") {
+          get().clearAttachments(); set({ multipart: emptyMultipart(), busy: false, phase: null });
+        } else if (frame.phase === "cancelled" || frame.phase === "failed") {
+          set({ multipart: { ...mp, request: null, cancelId: null, phase: mp.response?.result.kind === "clarification" ? "clarification" : "failed",
+            response: mp.request.kind === "generate" ? null : mp.response,
+            error: frame.phase === "cancelled" ? "Work cancelled. The accepted project is unchanged." : mp.error ?? "The operation failed. Review a new request." }, busy: false, phase: null });
+        } else if (frame.type === "design.multipart.status") {
+          set({ multipart: { ...mp, request: { ...mp.request, started: true } },
+            phase: frame.phase === "building_source" ? `Building ${frame.source_name || "part"} (${frame.completed_sources}/${frame.total_sources})`
+            : frame.phase === "building_assembly" ? "Building assembly" : frame.phase === "verifying" ? "Checking geometry" : "Preparing multipart preview" });
+        }
+        return;
+      }
+      if (frame.type === "design.preview" && mp.request.kind === "generate") {
+        set({ multipart: { ...mp, phase: "preview", request: null, response: null }, previewInput: null, reviseInput: null,
+          selectedSourceId: null, selectedSourcePath: null, sourceRequest: null, sourceView: null, sourceLoading: false });
+        void get().loadPreview(frame); return;
+      }
+      if (frame.type === "error" || frame.type === "geometry.failed") {
+        const retain = mp.request.kind === "revise" || (mp.request.kind === "prompt" && mp.response?.result.kind === "clarification")
+          || (mp.request.kind === "generate" && !mp.request.started && frame.code === "BUSY");
+        const missing = frame.code === "REVISION_CONFLICT" || (frame.code === "BAD_MESSAGE" && mp.request.kind === "discard");
+        set({ multipart: { ...mp, request: null, cancelId: null, response: missing || !retain ? null : mp.response,
+          phase: missing ? "stale" : retain && mp.response?.result.kind === "ready" ? "ready" : retain ? "clarification" : "failed", error: frame.message },
+          busy: false, phase: null });
+        get().say({ kind: "error", text: frame.message, error: { code: frame.code, requestId: frame.message_id } });
+        return;
+      }
+      return;
+    }
+    if (mp.request && ["agent.status", "agent.message", "design.preview", "geometry.failed"].includes(frame.type)) return;
+    // Optional edge discovery must never release another operation's busy state.
+    if (frame.type === "error" && frame.message_id?.startsWith("edge")) {
+      const state = get();
+      if (frame.message_id === state.postBoreDiscovery) set({postBoreDiscovery:null,postBoreAvailable:false});
+      if (frame.message_id === state.hollowBossDiscovery) set({ hollowBossDiscovery: null, hollowBossAvailable: false });
+      if (frame.message_id === state.hollowHoleDiscovery) set({ hollowHoleDiscovery: null, hollowHoleAvailable: false });
+      if (frame.message_id === state.hollowDiscovery) set({ hollowDiscovery: null, hollowAvailable: false });
+      if (frame.message_id === state.chamferDiscovery) set({ chamferDiscovery: null, chamferAvailable: false });
+      if (frame.message_id === state.edgeDiscovery) {
+        if (state.connection === "open" && state.edgeVersion > 1 && frame.code === "BAD_MESSAGE") {
+          const messageId = `edgecap_${nextId()}`;
+          const version = state.edgeVersion === 7 ? 6 : state.edgeVersion === 6 ? 5 : state.edgeVersion === 5 ? 4 : state.edgeVersion === 4 ? 3 : state.edgeVersion === 3 ? 2 : 1;
+          set({ edgeVersion: version, edgeDiscovery: messageId, edgeAvailable: false });
+          socket.send({ type: "design.edge.capabilities", message_id: messageId, ...(version > 1 ? { version } : {}) });
+        } else set({ edgeDiscovery: null, edgeAvailable: false });
+      }
+      if (frame.message_id === state.edgeView?.id) set({ edgeView: { ...state.edgeView, loading: false, error: frame.message } });
+      return;
+    }
     if (["agent.status", "agent.message", "design.preview", "error", "geometry.failed"].includes(frame.type)) {
       const id = "message_id" in frame ? frame.message_id : null;
       const state = get();
@@ -735,6 +988,7 @@ export const useStore = create<State>((set, get) => ({
     }
     switch (frame.type) {
       case "session.ready":
+        set({ multipart: emptyMultipart() });
         get().invalidateFeaturePrompt();
         set({ explicitSourceScope: false });
         set({ interference: null, sourceFaceAvailable: false });
@@ -742,7 +996,7 @@ export const useStore = create<State>((set, get) => ({
         set({ assemblyCapabilities: null, assemblyDiscovery: null, assemblyRequest: null, assemblySelection: null,
           assemblyOwnerId: null, assemblyOwnerPath: [], assemblyVersion: 4, faceAttachment: null,
           independenceDraft: null, independenceApply: null, independentResult: null });
-        set({ primaryLedgerId: frame.primary_ledger_id ?? null, partCapabilities: null, partDiscovery: null, partVersion: 2,
+        set({ primaryLedgerId: frame.primary_ledger_id ?? null, partCapabilities: null, partDiscovery: null, partVersion: 3,
           partRequest: null, newPartName: null, selectedSourceId: null, selectedSourcePath: null, sourceContextWarning: null, sourceRequest: null,
           sourceView: null, sourceLoading: false, sourceError: null });
         set({ capabilities: null, capabilityRequest: null, featurePromptAvailable: false, patternCapabilities: null, patternDiscovery: null, gearCapabilities: null, gearDiscovery: null,
@@ -764,7 +1018,7 @@ export const useStore = create<State>((set, get) => ({
           ledgers: frame.store,
           // MERGED over the defaults, not substituted for them. A server one
           // deploy behind sends a `limits` object missing the newer keys, and
-          // substituting wholesale left `max_images` undefined — which then
+          // substituting wholesale left `max_images` undefined â€” which then
           // became `slice(0, NaN)` and silently discarded every upload.
           limits: { ...DEFAULT_LIMITS, ...(frame.limits ?? {}) },
           agentsAvailable: frame.agents_available !== false,
@@ -772,8 +1026,8 @@ export const useStore = create<State>((set, get) => ({
         });
         {
           const messageId = nextId();
-          set({ capabilityRequest: messageId, capabilityVersion: 2 });
-          socket.send({ type: "design.capabilities", message_id: messageId, version: 2 });
+          set({ capabilityRequest: messageId, capabilityVersion: 3 });
+          socket.send({ type: "design.capabilities", message_id: messageId, version: 3 });
         }
         get().discoverAssembly();
         if (frame.agents_available === false) {
@@ -787,7 +1041,8 @@ export const useStore = create<State>((set, get) => ({
       case "design.capabilities":
         if (get().connection !== "open" || frame.session_id !== get().sessionId
           || frame.message_id !== get().capabilityRequest) break;
-        set({ capabilityRequest: null, capabilities: ((frame.version === 1 && frame.revolve === undefined) || (frame.version === 2
+        set({ capabilityRequest: null, capabilities: frame.version <= get().capabilityVersion && ((frame.version === 1 && frame.revolve === undefined) || ((frame.version === 2
+            || frame.version === 3 && JSON.stringify(frame.revolve_edges) === '["prepare_revolve_edges","update_revolve_corners"]')
           && frame.revolve?.axis === "+Y" && frame.revolve.profile_plane === "XY"
           && frame.revolve.angle_unit === "deg" && frame.revolve.max_vertices === 64
           && JSON.stringify(frame.revolve.operations) === '["add_revolve","update_revolve"]')) && frame.scope === "source"
@@ -799,17 +1054,90 @@ export const useStore = create<State>((set, get) => ({
           set({ featurePromptDiscovery: messageId });
           socket.send({ type: "design.prompt.capabilities", message_id: messageId });
           const partId = `partcap_${nextId()}`;
-          set({ partDiscovery: partId, partVersion: 2 });
-          socket.send({ type: "design.part.capabilities", message_id: partId, version: 2 });
+          set({ partDiscovery: partId, partVersion: 3 });
+          socket.send({ type: "design.part.capabilities", message_id: partId, version: 3 });
           const gearId = `gearcap_${nextId()}`;
           set({ gearDiscovery: gearId });
           socket.send({ type: "design.gear.capabilities", message_id: gearId });
+          const edgeId = `edgecap_${nextId()}`;
+          set({ edgeDiscovery: edgeId, edgeVersion: 7 });
+          socket.send({ type: "design.edge.capabilities", message_id: edgeId, version: 7 });
+          const chamferId = `chamfercap_${nextId()}`;
+          set({ chamferDiscovery: chamferId });
+          socket.send({ type: "design.chamfer.capabilities", message_id: chamferId });
+          const boreId = nextId(); set({postBoreDiscovery:boreId});
+          socket.send({type:"design.post_bore.capabilities",message_id:boreId});
+          const bossId = nextId(); set({hollowBossDiscovery:bossId});
+          socket.send({type:"design.hollow_boss.capabilities",message_id:bossId});
+          const floorId = nextId(); set({hollowHoleDiscovery:floorId});
+          socket.send({type:"design.hollow_hole.capabilities",message_id:floorId});
+          const hollowId = nextId(); set({hollowDiscovery:hollowId});
+          socket.send({type:"design.hollow.capabilities",message_id:hollowId});
           const patternId = nextId();
           set({ patternDiscovery: patternId });
           socket.send({ type: "design.pattern.capabilities", message_id: patternId });
         }
         break;
 
+      case "design.post_bore.capabilities": {
+        if (get().connection === "open" && frame.session_id === get().sessionId && frame.message_id === get().postBoreDiscovery)
+          set({postBoreDiscovery:null,postBoreAvailable:frame.version===1 && frame.max_bores===16 && frame.one_per_post===true && frame.preserves_floor===true
+            && JSON.stringify(frame.operations)==='["add_hollow_post_bore","update_hollow_post_bore"]' && JSON.stringify(frame.modes)==='["blind","to_floor"]' && JSON.stringify(frame.owner_kinds)==='["hollow_floor_boss"]'});
+        break;
+      }
+      case "design.hollow_boss.capabilities": {
+        if (get().connection === "open" && frame.session_id === get().sessionId && frame.message_id === get().hollowBossDiscovery)
+          set({hollowBossDiscovery:null,hollowBossAvailable:frame.version===1 && frame.mode==="solid_floor_post" && frame.max_posts===16
+            && JSON.stringify(frame.operations)==='["add_hollow_floor_boss","update_hollow_floor_boss"]' && JSON.stringify(frame.source_kinds)==='["box","cylinder"]'});
+        break;
+      }
+      case "design.hollow_hole.capabilities": {
+        if (get().connection === "open" && frame.session_id === get().sessionId && frame.message_id === get().hollowHoleDiscovery)
+          set({hollowHoleDiscovery:null,hollowHoleAvailable:frame.version===1 && frame.mode==="through_floor" && frame.max_holes===16
+            && JSON.stringify(frame.operations)==='["add_hollow_floor_hole","update_hollow_floor_hole"]' && JSON.stringify(frame.source_kinds)==='["box","cylinder"]'});
+        break;
+      }
+      case "design.hollow.capabilities": {
+        if (get().connection === "open" && frame.session_id === get().sessionId && frame.message_id === get().hollowDiscovery)
+          set({hollowDiscovery:null,hollowAvailable:frame.version===1 && frame.direction==="inward" && frame.max_openings===1
+            && JSON.stringify(frame.operations)==='["add_hollow","update_hollow"]' && JSON.stringify(frame.source_kinds)==='["box","cylinder"]'});
+        break;
+      }
+      case "design.chamfer.capabilities": {
+        if (get().connection === "open" && frame.session_id === get().sessionId && frame.message_id === get().chamferDiscovery)
+          set({ chamferDiscovery: null, chamferAvailable: frame.version === 1 && frame.mode === "equal_distance" && JSON.stringify(frame.operations) === '["chamfer"]' });
+        break;
+      }
+      case "design.edge.capabilities":
+        if (get().connection === "open" && frame.session_id === get().sessionId && frame.message_id === get().edgeDiscovery)
+          set({ edgeDiscovery: null, edgeVersion: frame.version === 7 ? 7 : frame.version === 6 ? 6 : frame.version === 5 ? 5 : frame.version === 4 ? 4 : frame.version === 3 ? 3 : frame.version === 2 ? 2 : 1,
+            edgeAvailable: frame.version <= get().edgeVersion && (frame.version === 1 || frame.version === 2 && JSON.stringify(frame.reference_versions) === '[1,2]'
+              && JSON.stringify(frame.pattern_classes) === '["linear_row","circular_full"]'
+              || (frame.version === 3 && JSON.stringify(frame.reference_versions) === '[1,2,3]'
+                || (frame.version === 5 && JSON.stringify(frame.reference_versions) === '[1,2,3,4,5]'
+                  || frame.version === 6 && JSON.stringify(frame.reference_versions) === '[1,2,3,4,5,6]'
+                    && frame.rectangular_rims?.selection === 'complete_perimeter'
+                    && JSON.stringify(frame.rectangular_rims.operations) === '["chamfer"]'
+                  || frame.version === 7 && JSON.stringify(frame.reference_versions) === '[1,2,3,4,5,6,7]'
+                    && frame.rectangular_rims?.selection === 'complete_perimeter'
+                    && JSON.stringify(frame.rectangular_rims.operations) === '["fillet","chamfer"]')
+                  && JSON.stringify(frame.hollow_classes) === '["cup_rims","floor_hole_openings","post_tops","post_bore_entrances"]'
+                  && frame.max_hollow_finishes === 8 && JSON.stringify(frame.revolve_classes) === '["rectilinear_full"]'
+                || frame.version === 4 && JSON.stringify(frame.reference_versions) === '[1,2,3,4]'
+                  && JSON.stringify(frame.revolve_classes) === '["rectilinear_full"]')
+              && JSON.stringify(frame.pattern_classes) === '["linear_row","circular_full"]'
+              && JSON.stringify(frame.profile_classes) === '["rectangle","circle"]')
+              && JSON.stringify(frame.curves) === '["line","circle"]' && JSON.stringify(frame.operations) === '["fillet"]' });
+        break;
+      case "design.edge.candidates": {
+        const view = get().edgeView;
+        if (view && get().connection === "open" && frame.session_id === get().sessionId && frame.message_id === view.id
+          && frame.base_revision === get().sessionRevision && frame.ledger_id === view.ledgerId && view.key === edgeViewKey(get()))
+            set({ edgeView: { ...view, loading: false,
+              candidates: frame.candidates.every(c => [1, 2, 3, 4, 5, 6, 7].includes(c.reference.version) && c.reference.version <= get().edgeVersion) ? frame.candidates : [],
+              error: frame.candidates.some(c => ![1, 2, 3, 4, 5, 6, 7].includes(c.reference.version) || c.reference.version > get().edgeVersion) ? "Unsupported edge reference version. Reconnect and select again." : null } });
+        break;
+      }
       case "design.prompt.capabilities":
         if (get().connection !== "open" || frame.session_id !== get().sessionId
           || frame.message_id !== get().featurePromptDiscovery) break;
@@ -862,9 +1190,11 @@ export const useStore = create<State>((set, get) => ({
         break;
       case "design.part.capabilities":
         if (get().connection !== "open" || frame.session_id !== get().sessionId || frame.message_id !== get().partDiscovery) break;
-        set({ partDiscovery: null, partCapabilities: (frame.version === 1 || frame.version === 2) && frame.source_view === true
+        set({ partDiscovery: null, partCapabilities: frame.version === get().partVersion && frame.source_view === true
+          && (frame.version !== 3 || (frame.local_references === true && frame.max_pattern_copies === 128
+            && JSON.stringify(frame.pattern_operations) === JSON.stringify(["add_linear_pattern", "add_circular_pattern"])))
           && frame.max_sources === 32 && frame.max_operations === 32
-          && JSON.stringify(frame.starter_kinds) === JSON.stringify(frame.version === 2 ? ["box", "cylinder", "revolve", "gear"] : ["box", "cylinder"]) ? frame : null });
+          && JSON.stringify(frame.starter_kinds) === JSON.stringify(frame.version >= 2 ? ["box", "cylinder", "revolve", "gear"] : ["box", "cylinder"]) ? frame : null });
         break;
       case "design.part.view_ready":
         void get().loadSourceView(frame);
@@ -888,6 +1218,12 @@ export const useStore = create<State>((set, get) => ({
       case "ledger.updated":
         set({ interference: null });
         if (frame.revision < get().sessionRevision) break;
+        if (get().multipart.active && frame.revision > get().sessionRevision) {
+          const m = get().multipart;
+          if (m.phase === "preview") get().clearAttachments();
+          set({ multipart: m.phase === "preview" ? emptyMultipart() : { ...m, request: null, cancelId: null,
+            phase: "stale", error: "The project changed. Discard this plan and review a new request." } });
+        }
         get().invalidateFeaturePrompt();
         {
           const state = get(), applied = state.independenceApply;
@@ -968,6 +1304,11 @@ export const useStore = create<State>((set, get) => ({
         break;
 
       case "design.preview_closed":
+        if (get().multipart.request) break;
+        if (get().multipart.phase === "preview") {
+          set({ multipart: { ...get().multipart, phase: "idle", request: null, cancelId: null, response: null } });
+          get().discoverMultipart();
+        }
         if (get().assemblyPromptRequest) break;
         if (get().preview?.preview_id === frame.preview_id) {
           previewRequest++;
@@ -1021,6 +1362,12 @@ export const useStore = create<State>((set, get) => ({
             { id: state.partDiscovery, type: "design.part.capabilities", reset: { partDiscovery: null, partCapabilities: null } },
             { id: state.featurePromptDiscovery, type: "design.prompt.capabilities", reset: { featurePromptDiscovery: null, featurePromptAvailable: false } },
             { id: state.gearDiscovery, type: "design.gear.capabilities", reset: { gearDiscovery: null, gearCapabilities: null } },
+            { id: state.postBoreDiscovery, type:"design.post_bore.capabilities", reset:{postBoreDiscovery:null,postBoreAvailable:false} },
+            { id: state.hollowBossDiscovery, type: "design.hollow_boss.capabilities", reset: { hollowBossDiscovery: null, hollowBossAvailable: false } },
+            { id: state.hollowHoleDiscovery, type: "design.hollow_hole.capabilities", reset: { hollowHoleDiscovery: null, hollowHoleAvailable: false } },
+            { id: state.hollowDiscovery, type: "design.hollow.capabilities", reset: { hollowDiscovery: null, hollowAvailable: false } },
+            { id: state.chamferDiscovery, type: "design.chamfer.capabilities", reset: { chamferDiscovery: null, chamferAvailable: false } },
+            { id: state.edgeDiscovery, type: "design.edge.capabilities", reset: { edgeDiscovery: null, edgeAvailable: false } },
             { id: state.patternDiscovery, type: "design.pattern.capabilities", reset: { patternDiscovery: null, patternCapabilities: null } },
             { id: state.capabilityRequest, type: "design.capabilities", reset: { capabilityRequest: null, capabilities: null } },
           ].filter(d => d.id);
@@ -1029,27 +1376,43 @@ export const useStore = create<State>((set, get) => ({
           // Matching those names would disable unrelated optional capabilities.
           const rejectedType = frame.detail?.match(/(?:Input tag|Unknown(?: input tag)?)\s+['"]?([a-z][a-z0-9_.]+)/i)?.[1]
             ?? (/^design\.assembly\.capabilities\.(?:version|ledger_id|owner_path)\s*$/m.test(frame.detail ?? "") ? "design.assembly.capabilities"
+              : /^design\.edge\.capabilities\.version\s*$/m.test(frame.detail ?? "") ? "design.edge.capabilities"
               : /^design\.part\.capabilities\.version\s*$/m.test(frame.detail ?? "") ? "design.part.capabilities"
               : /^design\.capabilities\.version\s*$/m.test(frame.detail ?? "") ? "design.capabilities" : undefined);
           const exact = !frame.message_id && frame.code === "BAD_MESSAGE"
             ? discoveries.filter(d => d.type === rejectedType) : [];
           if (rejectedType === "design.assembly.prompt.capabilities" && !state.assemblyPromptDiscovery) break;
+          if (rejectedType === "design.edge.capabilities" && !state.edgeDiscovery) break;
+          if (rejectedType === "design.post_bore.capabilities" && !state.postBoreDiscovery) break;
+          if (rejectedType === "design.hollow_boss.capabilities" && !state.hollowBossDiscovery) break;
+          if (rejectedType === "design.hollow_hole.capabilities" && !state.hollowHoleDiscovery) break;
+          if (rejectedType === "design.hollow.capabilities" && !state.hollowDiscovery) break;
+          if (rejectedType === "design.chamfer.capabilities" && !state.chamferDiscovery) break;
           // An uncorrelated discovery rejection never owns a mutation's busy flag.
           const rejected = identified.length ? identified : exact.length ? exact
             : !frame.message_id && !rejectedType && frame.code === "BAD_MESSAGE" && (!state.busy || /capabilit/i.test(frame.detail ?? "")) ? discoveries : [];
           if (rejected.length) {
             rejected.forEach(d => set(d.reset));
+            if ((identified.length || exact.length) && rejected.some(d => d.type === "design.edge.capabilities")
+              && state.edgeVersion > 1 && frame.code === "BAD_MESSAGE") {
+              const messageId = `edgecap_${nextId()}`;
+              const version = state.edgeVersion === 7 ? 6 : state.edgeVersion === 6 ? 5 : state.edgeVersion === 5 ? 4 : state.edgeVersion === 4 ? 3 : state.edgeVersion === 3 ? 2 : 1;
+              set({ edgeVersion: version, edgeDiscovery: messageId });
+              socket.send({ type: "design.edge.capabilities", message_id: messageId, ...(version > 1 ? { version } : {}) });
+            }
             if ((identified.length || exact.length) && rejected.some(d => d.type === "design.part.capabilities")
-              && state.partVersion === 2 && frame.code === "BAD_MESSAGE") {
+              && state.partVersion > 1 && frame.code === "BAD_MESSAGE") {
               const messageId = `partcap_${nextId()}`;
-              set({ partVersion: 1, partDiscovery: messageId });
-              socket.send({ type: "design.part.capabilities", message_id: messageId });
+              const version = state.partVersion === 3 ? 2 : 1;
+              set({ partVersion: version, partDiscovery: messageId });
+              socket.send({ type: "design.part.capabilities", message_id: messageId, ...(version === 2 ? { version: 2 } : {}) });
             }
             if ((identified.length || exact.length) && rejected.some(d => d.type === "design.capabilities")
-              && state.capabilityVersion === 2 && frame.code === "BAD_MESSAGE") {
+              && state.capabilityVersion > 1 && frame.code === "BAD_MESSAGE") {
               const messageId = nextId();
-              set({ capabilityVersion: 1, capabilityRequest: messageId });
-              socket.send({ type: "design.capabilities", message_id: messageId });
+              const version = state.capabilityVersion === 3 ? 2 : 1;
+              set({ capabilityVersion: version, capabilityRequest: messageId });
+              socket.send({ type: "design.capabilities", message_id: messageId, ...(version === 2 ? { version: 2 } : {}) });
             }
             if ((identified.length || exact.length) && rejected.some(d => d.type === "design.assembly.capabilities")
               && state.assemblyVersion !== 1 && (state.assemblyVersion >= 3 || state.assemblyOwnerPath.length === 0) && frame.code === "BAD_MESSAGE") {
@@ -1066,7 +1429,7 @@ export const useStore = create<State>((set, get) => ({
           const owners = report.definition_id === state.primaryLedgerId ? [""]
             : assemblyRows(state.ledgers, state.primaryLedgerId ?? "").filter(row => row.source?.project_id === report.definition_id).map(row => row.path);
           const paths = owners.flatMap(owner => [report.component_a, report.component_b].map(path => [owner, ...path].filter(Boolean).join("/")));
-          set({ interference: { paths, text: `${names.join(" overlaps ")} in ${state.ledgers[report.definition_id]?.metadata.name || "assembly"}: ${report.volume_mm3.toFixed(2)} mm³ intersection. Showing affected parts in the current model; the rejected change was not applied.` } });
+          set({ interference: { paths, text: `${names.join(" overlaps ")} in ${state.ledgers[report.definition_id]?.metadata.name || "assembly"}: ${report.volume_mm3.toFixed(2)} mmÂ³ intersection. Showing affected parts in the current model; the rejected change was not applied.` } });
         }
         if (frame.message_id === get().independenceApply?.id) set({ independenceApply: null });
         if (frame.message_id === get().assemblyRequest) set({ assemblyRequest: null });
@@ -1116,7 +1479,7 @@ export const useStore = create<State>((set, get) => ({
     if (source === "server" && revision !== get().sessionRevision) return;
     const generation = get().geometryGeneration + 1;
     // The viewport subscribes to this event rather than the store reading into
-    // the scene — see components/Viewport.tsx.
+    // the scene â€” see components/Viewport.tsx.
     if (source === "server") socket.setShownRevision(revision);
     const revised = source === "server" || source === "source" ? get().reviseInput : null;
 
@@ -1187,6 +1550,9 @@ export const useStore = create<State>((set, get) => ({
         || selection.source?.ledgerId !== state.selectedSourceId || selection.source.revision !== state.sessionRevision
         || selection.source.generation !== state.geometryGeneration || !samePath(selection.source.componentPath, state.selectedSourcePath)
       : !!selection.source)) return;
+    if (state.selectedSourceId && state.selections.length === 1
+      && (arr.length !== 1 || arr[0].faceHash !== state.selections[0].faceHash)
+      && !requestNumericDraftDiscard(window)) return;
     socket.sendLog("info", "User selection changed", { count: arr.length, modes: arr.map(a => a.mode) });
     set({ selections: arr, assemblySelection: !state.selectedSourceId && arr.length === 1 ? arr[0].component_id ?? null : null,
       promptOpen: !state.selectedSourceId && arr.length > 0, verify: null });
@@ -1247,19 +1613,27 @@ export const useStore = create<State>((set, get) => ({
     const preview = state.preview;
     if (!preview || state.busy || state.connection !== "open") return;
     if (action === "apply" && (state.previewLoading || state.previewRendering || state.previewError)) return;
+    const messageId = nextId();
+    const decision = { type: "design.preview_decision" as const, message_id: messageId, base_revision: state.sessionRevision,
+      preview_id: preview.preview_id, action };
+    if (state.multipart.phase === "preview" && !socket.sendWhenOpen(decision)) {
+      set({ multipart: { ...state.multipart, error: "Connection unavailable. The preview decision was not sent." } }); return;
+    }
     previewRequest++;
     set({ partRequest: null, assemblyRequest: null, assemblyPromptRequest: null });
     if (action === "apply" && preview.display_ledger_id && state.partCapabilities) {
       set({ selectedSourceId: preview.display_ledger_id,
         selectedSourcePath: state.selectedSourceId === preview.display_ledger_id ? state.selectedSourcePath : null, sourceView: null });
     }
-    const messageId = nextId();
     if (preview.draft_id) set({ draftRequest: messageId });
     set({ independenceApply: action === "apply" && preview.independence ? { id: messageId, result: preview.independence } : null });
-    socket.send({ type: "design.preview_decision", message_id: messageId, base_revision: state.sessionRevision,
-      preview_id: preview.preview_id, action });
+    if (state.multipart.phase !== "preview") socket.send(decision);
     set({ interference: null, busy: true, phase: action === "apply" ? "Applying preview" : "Discarding preview" });
     if (revise) {
+      if (state.multipart.phase === "preview") {
+        window.dispatchEvent(new Event("cadenza:multipart"));
+        return;
+      }
       set({ newPartName: state.previewInput?.newPartName ?? null, reviseInput: state.previewInput, attachments: state.previewInput?.attachments ?? state.attachments });
       window.dispatchEvent(new CustomEvent("cadenza:revise", { detail: preview.prompt }));
     }
@@ -1272,6 +1646,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   promptSketch(text, reply = false) {
+    if (multipartBlocksPrompt(get())) return;
     const state = get(), draft = state.draft, proposal = state.draftProposal;
     const prompt = text.trim();
     if (!draft || state.busy || state.preview || !state.agentsAvailable || state.connection !== "open"
@@ -1327,10 +1702,20 @@ export const useStore = create<State>((set, get) => ({
     const state = get(), ledger = state.ledgers[ledgerId];
     if (!ledger || !state.capabilities || state.busy || state.draft || state.draftStarting || state.preview
       || state.connection !== "open" || state.model?.source === "local" || !operations.length || operations.length > 32) return;
-    if (!operations.every(op => commandAvailable(ledger, state.capabilities!, op, state.patternCapabilities, state.gearCapabilities))) return;
+    if (!operations.every(op => commandAvailable(ledger, state.capabilities!, op, state.patternCapabilities, state.gearCapabilities, state.edgeAvailable, state.chamferAvailable, state.hollowAvailable, state.hollowHoleAvailable, state.hollowBossAvailable, state.postBoreAvailable))) return;
+    if (operations.some(op => op.op === "prepare_revolve_edges") && state.edgeVersion < 4) return;
+    if (operations.some(op => op.op === "add_fillet" && op.edge.version === 6)) return;
+    if (operations.some(op => (op.op === "add_fillet" || op.op === "add_chamfer") && op.edge.version > state.edgeVersion)) return;
+    if (operations.some(op => {
+      if (op.op !== "update_fillet" && op.op !== "update_chamfer") return false;
+      const feature = ledger.features.find(f => f.id === op.feature_id);
+      return feature && (feature.kind === "fillet" || feature.kind === "chamfer") && feature.parameters.edge.version > state.edgeVersion;
+    })) return;
     set({ interference: null, busy: true, phase: "Building feature preview", previewInput: null, reviseInput: null });
-    socket.send({ type: "design.command", message_id: nextId(), base_revision: state.sessionRevision,
+    const messageId = nextId();
+    socket.send({ type: "design.command", message_id: messageId, base_revision: state.sessionRevision,
       ledger_id: ledgerId, scope: "source", operations });
+    return messageId;
   },
 
   editParameter(ledgerId, featureId, parameter, value) {
@@ -1400,7 +1785,55 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  startPostBorePrompt(ledgerId, postId) {
+    if (multipartBlocksPrompt(get())) return;
+    const state=get(), ledger=state.ledgers[ledgerId];
+    if (!state.postBoreAvailable || !state.capabilities || !ledger || ledgerId !== (state.selectedSourceId ?? state.primaryLedgerId)
+      || !commandAvailable(ledger,state.capabilities,{op:"add_hollow_post_bore",name:"Post bore",post_feature_id:postId,diameter:1,mode:"blind",depth:1},null,null,false,false,false,false,false,true)) return;
+    const previous=state.featurePromptTarget;
+    get().startFeaturePrompt(ledgerId);
+    const target=get().featurePromptTarget;
+    if (target!==previous && target?.ledgerId===ledgerId && !target.featureId)
+      set({featurePromptTarget:{...target,postBoreTarget:{post_feature_id:postId},postBoreGeneration:state.geometryGeneration}});
+  },
+  startFloorBossPrompt(ledgerId, hollowId) {
+    if (multipartBlocksPrompt(get())) return;
+    const state = get(), ledger = state.ledgers[ledgerId];
+    if (!state.hollowBossAvailable || !state.capabilities || !ledger
+      || ledgerId !== (state.selectedSourceId ?? state.primaryLedgerId)
+      || !commandAvailable(ledger,state.capabilities,{op:"add_hollow_floor_boss",name:"Mounting post",hollow_feature_id:hollowId,height:1,diameter:1,center_uv:[0,0]},null,null,false,false,false,false,true)) return;
+    const previous = state.featurePromptTarget;
+    get().startFeaturePrompt(ledgerId);
+    const target = get().featurePromptTarget;
+    if (target !== previous && target?.ledgerId === ledgerId && !target.featureId)
+      set({featurePromptTarget:{...target,hollowBossTarget:{hollow_feature_id:hollowId},hollowBossGeneration:state.geometryGeneration}});
+  },
+  startFloorHolePrompt(ledgerId, hollowId) {
+    if (multipartBlocksPrompt(get())) return;
+    const state = get(), ledger = state.ledgers[ledgerId];
+    if (!state.hollowHoleAvailable || !state.capabilities || !ledger
+      || ledgerId !== (state.selectedSourceId ?? state.primaryLedgerId)
+      || !commandAvailable(ledger,state.capabilities,{op:"add_hollow_floor_hole",name:"Floor hole",hollow_feature_id:hollowId,diameter:1,center_uv:[0,0]},null,null,false,false,false,true)) return;
+    const previous = state.featurePromptTarget;
+    get().startFeaturePrompt(ledgerId);
+    const target = get().featurePromptTarget;
+    if (target !== previous && target?.ledgerId === ledgerId && !target.featureId)
+      set({featurePromptTarget:{...target,hollowFloorTarget:{hollow_feature_id:hollowId},hollowFloorGeneration:state.geometryGeneration}});
+  },
+  startHollowPrompt(ledgerId, opening) {
+    if (multipartBlocksPrompt(get())) return;
+    const state = get(), ledger = state.ledgers[ledgerId];
+    if (!state.hollowAvailable || state.selectedSourceId !== ledgerId || !state.capabilities || !ledger
+      || !commandAvailable(ledger, state.capabilities, {op:"add_hollow",name:"Hollow part",thickness:1,opening},
+        state.patternCapabilities, state.gearCapabilities, state.edgeAvailable, state.chamferAvailable, true)) return;
+    get().startFeaturePrompt(ledgerId);
+    const target = get().featurePromptTarget;
+    if (target?.ledgerId === ledgerId && !target.featureId && get().selections.length === 0)
+      set({featurePromptTarget:{...target,hollowOpening:opening,hollowGeneration:state.geometryGeneration}});
+  },
+
   startFacePrompt(mode) {
+    if (multipartBlocksPrompt(get())) return;
     const state = get(), selection = state.selections.length === 1 ? state.selections[0] : null;
     if (!state.sourceFaceAvailable || !selection?.source || !selection.surface_reference || selection.selection_error
       || selection.mode !== "face" || selection.source.ledgerId !== state.selectedSourceId
@@ -1417,6 +1850,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   startFeaturePrompt(ledgerId, featureId) {
+    if (multipartBlocksPrompt(get())) return;
     const state = get();
     if (state.faceAttachment || state.sourceLoading || state.busy || state.preview || state.draft || state.draftStarting) return;
     if (ledgerId === null) {
@@ -1427,8 +1861,14 @@ export const useStore = create<State>((set, get) => ({
     if (!state.featurePromptAvailable || !state.capabilities || !state.agentsAvailable || state.connection !== "open"
       || state.model?.source === "local" || !ledger || ledger.assembly
       || (featureId && (!feature || (isPattern(feature) ? !state.patternCapabilities || !!patternReason(feature, ledger)
+        : feature.kind === "chamfer" ? !state.edgeAvailable || !state.chamferAvailable || feature.parameters.edge.version > state.edgeVersion || feature.suppressed
+        : feature.kind === "hollow_post_bore" ? !state.postBoreAvailable || feature.suppressed
+        : feature.kind === "hollow_floor_boss" ? !state.hollowBossAvailable || feature.suppressed
+        : feature.kind === "hollow_floor_hole" ? !state.hollowHoleAvailable || feature.suppressed
+        : feature.kind === "hollow" ? !state.hollowAvailable || feature.suppressed
+        : feature.kind === "fillet" ? !state.edgeAvailable || feature.parameters.edge.version > state.edgeVersion || feature.suppressed
         : feature.kind === "gear" ? !state.gearCapabilities || !!gearReason(feature, ledger)
-        : feature.kind === "revolve" ? !state.capabilities.revolve || !!revolveReason(feature)
+        : feature.kind === "revolve" ? !state.capabilities.revolve || (!!feature.parameters.corner_ids && state.capabilities.version !== 3) || !!revolveReason(feature)
         : !simpleFeature(feature) || !state.capabilities.features.some(c => c.kind === feature.kind))))) return;
     if (!requestNumericDraftDiscard(window)) return;
     set({ interference: null, newPartName: null, featurePromptBlocked: false,
@@ -1440,6 +1880,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   submitFeaturePrompt(text) {
+    if (multipartBlocksPrompt(get())) return false;
     const state = get(), target = state.featurePromptTarget, prompt = text.trim();
     if (state.sourceLoading || !target || !state.featurePromptAvailable || !state.capabilities || !state.agentsAvailable
       || state.connection !== "open" || state.busy || state.preview || state.draft || state.draftStarting
@@ -1457,8 +1898,14 @@ export const useStore = create<State>((set, get) => ({
       get().say({ kind: "status", text: "Confirm shared geometry editing, or make the selected part independent first." }); return false;
     }
     if (!ledger || ledger.assembly || (target.featureId && (!feature || (isPattern(feature) ? !state.patternCapabilities || !!patternReason(feature, ledger)
+      : feature.kind === "chamfer" ? !state.edgeAvailable || !state.chamferAvailable || feature.parameters.edge.version > state.edgeVersion || feature.suppressed
+        : feature.kind === "hollow_post_bore" ? !state.postBoreAvailable || feature.suppressed
+        : feature.kind === "hollow_floor_boss" ? !state.hollowBossAvailable || feature.suppressed
+        : feature.kind === "hollow_floor_hole" ? !state.hollowHoleAvailable || feature.suppressed
+        : feature.kind === "hollow" ? !state.hollowAvailable || feature.suppressed
+        : feature.kind === "fillet" ? !state.edgeAvailable || feature.parameters.edge.version > state.edgeVersion || feature.suppressed
       : feature.kind === "gear" ? !state.gearCapabilities || !!gearReason(feature, ledger)
-        : feature.kind === "revolve" ? !state.capabilities.revolve || !!revolveReason(feature)
+        : feature.kind === "revolve" ? !state.capabilities.revolve || (!!feature.parameters.corner_ids && state.capabilities.version !== 3) || !!revolveReason(feature)
       : !simpleFeature(feature) || !state.capabilities.features.some(c => c.kind === feature.kind))))) return false;
     if (target.face && (!state.sourceFaceAvailable || target.revision !== state.sessionRevision
       || target.ledgerId !== state.selectedSourceId || !samePath(target.face.component_path ?? null, state.selectedSourcePath))) {
@@ -1471,7 +1918,12 @@ export const useStore = create<State>((set, get) => ({
     socket.send({ type: "design.prompt", message_id: messageId, base_revision: state.sessionRevision,
       ledger_id: target.ledgerId, feature_id: target.featureId ?? null, scope: "source", prompt,
       ...(state.explicitSourceScope ? { edit_context: { component_path: target.componentPath, shared_source_confirmed: target.sharedConfirmed } } : {}),
+      ...(target.postBoreTarget ? {post_bore_target:target.postBoreTarget} : {}),
+      ...(target.hollowBossTarget ? { hollow_boss_target: target.hollowBossTarget } : {}),
+      ...(target.hollowFloorTarget ? { hollow_floor_target: target.hollowFloorTarget } : {}),
+      ...(target.hollowOpening ? { hollow_opening: target.hollowOpening } : {}),
       ...(target.face ? { face: target.face } : {}),
+      ...(target.edge ? { edge: target.edge, ...(target.edgeOperation === "chamfer" ? { edge_operation: "chamfer" as const } : {}) } : {}),
       images: state.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) });
     get().say({ kind: "user", text: prompt, images: state.attachments.map(a => a.previewUrl) });
     return true;
@@ -1479,6 +1931,7 @@ export const useStore = create<State>((set, get) => ({
 
   /** Point & Speak: an edit anchored to the faces the user clicked. */
   submitPrompt(text) {
+    if (multipartBlocksPrompt(get())) return;
     if (get().faceAttachment) return;
     if (get().selectedSourceId || get().sourceLoading) return;
     if (get().preview || get().draft || get().draftStarting) return;
@@ -1505,6 +1958,7 @@ export const useStore = create<State>((set, get) => ({
 
   /** The composer: a prompt with no click, optionally carrying sketches. */
   submitComposer(text) {
+    if (multipartBlocksPrompt(get())) return;
     if (get().faceAttachment) return;
     if (get().assemblyPromptTarget) { get().submitAssemblyPrompt(text); return; }
     if (get().assemblyPromptBlocked) {
@@ -1560,7 +2014,7 @@ export const useStore = create<State>((set, get) => ({
     const { limits, attachments } = get();
 
     // Never trust these to be numbers. They arrive from the server, and a
-    // non-number here used to poison `slice` into returning nothing at all —
+    // non-number here used to poison `slice` into returning nothing at all â€”
     // an upload that vanished with no thumbnail and no error.
     const maxImages =
       Number.isFinite(limits.max_images) && limits.max_images > 0
@@ -1644,3 +2098,13 @@ export const useStore = create<State>((set, get) => ({
   toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
   toggleEdges: () => set((s) => ({ showEdges: !s.showEdges })),
 }));
+
+useStore.subscribe((state, previous) => {
+  if (state.connection !== "open" || state.sessionId !== previous.sessionId) {
+    if (state.postBoreAvailable || state.postBoreDiscovery || state.hollowBossAvailable || state.hollowBossDiscovery || state.hollowHoleAvailable || state.hollowHoleDiscovery || state.edgeAvailable || state.edgeDiscovery || state.edgeView || state.chamferAvailable || state.chamferDiscovery || state.hollowAvailable || state.hollowDiscovery)
+      useStore.setState({ edgeAvailable: false, edgeVersion: 1, edgeDiscovery: null, edgeView: null, chamferAvailable: false, chamferDiscovery: null, hollowAvailable:false, hollowDiscovery:null, hollowHoleAvailable:false, hollowHoleDiscovery:null, hollowBossAvailable:false, hollowBossDiscovery:null, postBoreAvailable:false, postBoreDiscovery:null });
+  } else if (state.edgeView && (state.edgeView.key !== edgeViewKey(state) || state.busy || state.preview || state.draft
+    || state.draftStarting || state.sourceLoading || state.faceAttachment || state.model?.source === "local")) {
+    useStore.setState({ edgeView: null });
+  }
+});

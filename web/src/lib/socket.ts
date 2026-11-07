@@ -167,6 +167,19 @@ export class CadenzaSocket {
     else this.queue.push(msg);
   }
 
+  /** Transient reviewed plans must never be replayed on another connection. */
+  sendWhenOpen(frame: ClientFrame): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(JSON.stringify(frame));
+      recordDiagnostic("frame.sent", frame);
+      return true;
+    } catch {
+      recordDiagnostic("frame.send_failed", { type: frame.type });
+      return false;
+    }
+  }
+
   /**
    * The one mutating frame. `targets` present => Point & Speak; `images` present
    * => the server routes to the Draftsman and reads the sketch.

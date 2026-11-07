@@ -5,6 +5,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model
 
 Coordinate = Annotated[StrictFloat | StrictInt, Field(ge=-1e6, le=1e6, allow_inf_nan=False)]
 Angle = Annotated[StrictFloat | StrictInt, Field(gt=0, le=360, allow_inf_nan=False)]
+CornerId = Annotated[str, Field(pattern=r"^corner_[a-z0-9_]{1,48}$")]
+
+
+class RevolveCorner(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: CornerId | None
+    position: list[Coordinate] = Field(min_length=2, max_length=2)
 
 
 class RevolveSettings(BaseModel):
@@ -51,10 +58,23 @@ def revolve_reason(feature: dict) -> str | None:
     if feature.get("placement", {}).get("relative_to") is not None:
         return "Relative placement is not supported by revolve controls."
     params = feature.get("parameters", {})
-    if params.get("axis", [0, 1, 0]) != [0, 1, 0]:
+    if tuple(params.get("axis", [0, 1, 0])) != (0, 1, 0):
         return "This legacy revolve uses another axis. Its geometry is preserved; these controls use local +Y."
     try:
         RevolveSettings.model_validate(dict(vertices=params.get("vertices"), angle=params.get("angle", 360)))
     except ValueError:
         return "This legacy profile is outside the supported simple, nonnegative-radius subset."
+    return None
+
+
+def revolve_edges_reason(feature: dict) -> str | None:
+    reason = revolve_reason(feature)
+    if reason:
+        return reason
+    p = feature["parameters"]
+    if feature.get("operation", "add") != "add" or p.get("angle", 360) != 360:
+        return "Edge finishing requires an additive full-circle revolve."
+    points = p["vertices"]
+    if any((a[0] == b[0]) == (a[1] == b[1]) for a, b in zip(points, points[1:]+points[:1])):
+        return "Revolve edge finishing requires radial and axial profile segments."
     return None

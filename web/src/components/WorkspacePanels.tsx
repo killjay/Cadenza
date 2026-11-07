@@ -12,10 +12,11 @@ import { ModelTree } from "./ModelTree";
 import { PropertiesPanel } from "./PropertiesPanel";
 import type { Inspection } from "./PropertiesPanel";
 import { AssistantPanel } from "./AssistantPanel";
+import { MultipartPlanPanel } from "./MultipartPlanPanel";
 
 export function WorkspacePanels() {
   const state = useStore();
-  const [tab, setTab] = useState<"properties" | "assistant">("assistant");
+  const [tab, setTab] = useState<"properties" | "assistant" | "plan">("assistant");
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [assembly, setAssembly] = useState(false);
   const [pendingAssembly, setPendingAssembly] = useState<{ path?: string; session: string | null } | null>(null);
@@ -59,6 +60,14 @@ export function WorkspacePanels() {
     const resize = () => setCompact(media.matches);
     media.addEventListener("change", resize); return () => media.removeEventListener("change", resize);
   }, []);
+  useEffect(() => {
+    const plan = () => show("plan");
+    window.addEventListener("cadenza:multipart", plan);
+    return () => window.removeEventListener("cadenza:multipart", plan);
+  }, []);
+  useEffect(() => {
+    if (!state.multipart.active && tab === "plan") setTab("assistant");
+  }, [state.multipart.active, tab]);
   useEffect(() => {
     const assistant = () => { if (!useStore.getState().draft) show("assistant"); };
     const newPart = () => { setTreeOpen(true); setInspectorOpen(false); };
@@ -150,19 +159,25 @@ export function WorkspacePanels() {
       <div className="flex shrink-0 items-center gap-1 border-b border-hairline p-2">
         <div role="tablist" aria-label="Inspector tabs" className="flex min-w-0 flex-1" onKeyDown={event => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-          event.preventDefault(); const next = event.key === "Home" ? "properties" : event.key === "End" ? "assistant" : tab === "properties" ? "assistant" : "properties";
-          if (state.draft && next === "assistant") return;
+          event.preventDefault();
+          const tabs = state.multipart.active ? ["properties", "assistant", "plan"] as const : ["properties", "assistant"] as const;
+          const index = tabs.findIndex(value => value === tab);
+          const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] : tabs[(index + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length];
+          if (state.draft && next !== "properties") return;
           setTab(next); event.currentTarget.querySelector<HTMLButtonElement>(`#tab-${next}`)?.focus();
         }}>
-          {(["properties", "assistant"] as const).map(value => <button id={`tab-${value}`} key={value} role="tab" aria-selected={tab === value}
+          {(state.multipart.active ? ["properties", "assistant", "plan"] as const : ["properties", "assistant"] as const).map(value => <button id={`tab-${value}`} key={value} role="tab" aria-selected={tab === value}
             aria-controls={`panel-${value}`} tabIndex={tab === value ? 0 : -1} disabled={value === "assistant" && !!state.draft}
             className="flex-1 rounded px-2 py-2 aria-selected:bg-wash-2 aria-selected:text-accent disabled:opacity-40" onClick={() => setTab(value)}>
-            {value === "properties" ? "Properties" : "Assistant"}</button>)}
+            {value === "properties" ? "Properties" : value === "plan" ? "Plan" : "Assistant"}</button>)}
         </div>
         {!compact && <button className="px-1 text-11" aria-label={expanded ? "Restore panel width" : "Expand panel"} onClick={() => setExpanded(!expanded)}>{expanded ? "↙" : "↗"}</button>}
         {compact && <button aria-label="Close inspector" className="px-2" onClick={() => close("inspector")}>×</button>}
       </div>
       <EditPreview />
+      <div id="panel-plan" role="tabpanel" aria-labelledby="tab-plan" hidden={tab !== "plan" || !!state.draft} className="flex min-h-0 flex-1 flex-col">
+        <MultipartPlanPanel />
+      </div>
       <div id="panel-properties" role="tabpanel" aria-labelledby="tab-properties" hidden={tab !== "properties"} className="flex min-h-0 flex-1 flex-col">
         <div hidden={!!state.draft} className="flex min-h-0 flex-1 flex-col"><PropertiesPanel inspection={validInspection} assembly={assembly} /></div>
         <SketchDraftEditor />

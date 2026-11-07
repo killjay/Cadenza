@@ -90,8 +90,45 @@ export function creationCommand(data: FormData, capability: FeatureCapability, l
   }
 }
 
-export function commandAvailable(ledger: Ledger, capabilities: CapabilitiesResponse, op: CommandOperation, patterns?: PatternCapabilitiesResponse | null, gears?: GearCapabilitiesResponse | null): boolean {
+export function commandAvailable(ledger: Ledger, capabilities: CapabilitiesResponse, op: CommandOperation, patterns?: PatternCapabilitiesResponse | null, gears?: GearCapabilitiesResponse | null, edges = false, chamfers = false, hollow = false, floorHoles = false, floorBosses = false, postBores = false): boolean {
   if (ledger.assembly) return false;
+  if (op.op === "add_hollow_post_bore" || op.op === "update_hollow_post_bore") {
+    if (!postBores || !Number.isFinite(op.diameter) || op.diameter <= 0 || op.diameter > 1e9
+      || (op.mode === "blind" ? !Number.isFinite(op.depth) || op.depth <= 0 || op.depth > 1e9 : op.mode !== "to_floor" || op.depth !== null)) return false;
+    const existing = op.op === "update_hollow_post_bore" ? ledger.features.find(f => f.id === op.feature_id) : undefined;
+    const postId = op.op === "add_hollow_post_bore" ? op.post_feature_id : existing?.kind === "hollow_post_bore" ? existing.parameters.post_feature_id : null;
+    const post = ledger.features.find(f => f.id === postId);
+    return post?.kind === "hollow_floor_boss" && !post.suppressed
+      && (op.op === "add_hollow_post_bore" ? floorDetailAvailable(ledger,post.parameters.hollow_feature_id,"hollow_post_bore") && !ledger.features.some(f => f.kind === "hollow_post_bore" && f.parameters.post_feature_id === postId)
+        : existing?.kind === "hollow_post_bore" && !existing.suppressed);
+  }
+  if (op.op === "add_hollow_floor_boss" || op.op === "update_hollow_floor_boss") {
+    if (!floorBosses || !Number.isFinite(op.height) || op.height <= 0 || op.height > 1e9
+      || !Number.isFinite(op.diameter) || op.diameter <= 0 || op.diameter > 1e9
+      || op.center_uv.length !== 2 || op.center_uv.some(v => !Number.isFinite(v) || Math.abs(v) > 1e9)) return false;
+    if (op.op === "update_hollow_floor_boss") return ledger.features.some(f => f.id === op.feature_id && f.kind === "hollow_floor_boss" && !f.suppressed);
+    return floorDetailAvailable(ledger,op.hollow_feature_id,"hollow_floor_boss");
+  }
+  if (op.op === "add_hollow_floor_hole" || op.op === "update_hollow_floor_hole") {
+    if (!floorHoles || !Number.isFinite(op.diameter) || op.diameter <= 0 || op.diameter > 1e9
+      || op.center_uv.length !== 2 || op.center_uv.some(v => !Number.isFinite(v) || Math.abs(v) > 1e9)) return false;
+    if (op.op === "update_hollow_floor_hole") return ledger.features.some(f => f.id === op.feature_id && f.kind === "hollow_floor_hole" && !f.suppressed);
+    return floorDetailAvailable(ledger,op.hollow_feature_id,"hollow_floor_hole");
+  }
+  if (op.op === "add_hollow" || op.op === "update_hollow") {
+    if (!hollow || !Number.isFinite(op.thickness) || op.thickness <= 0) return false;
+    if (op.op === "update_hollow") return ledger.features.some(f => f.id === op.feature_id && f.kind === "hollow" && !f.suppressed);
+    const live = ledger.features.filter(f => !f.suppressed), source = live[0], face = op.opening.face;
+    return live.length === 1 && !!source && (source.kind === "box" || source.kind === "cylinder")
+      && source.id === face.feature_id && source.kind === face.feature_kind && source.operation === "add"
+      && face.operation === "add" && op.opening.input_after_feature_id === source.id && op.opening.version === 1
+      && !source.parameters.draft_angle && !source.parameters.through && !source.placement.relative_to && !source.targets?.length
+      && (source.kind === "box" ? ["top_face","bottom_face","side_x_pos","side_x_neg","side_y_pos","side_y_neg"] : ["top_face","bottom_face"]).includes(face.role);
+  }
+  if (op.op === "add_chamfer" || op.op === "update_chamfer") return edges && chamfers && Number.isFinite(op.width) && op.width > 0
+    && (op.op === "add_chamfer" || ledger.features.some(f => f.id === op.feature_id && f.kind === "chamfer" && !f.suppressed));
+  if (op.op === "add_fillet" || op.op === "update_fillet") return edges && Number.isFinite(op.radius) && op.radius > 0
+    && (op.op === "add_fillet" || ledger.features.some(f => f.id === op.feature_id && f.kind === "fillet" && !f.suppressed));
   if (op.op === "add_gear" || op.op === "update_gear") {
     if (!gears) return false;
     try { readGear(Object.fromEntries(Object.entries(op).map(([k, v]) => [k, String(v)]))); } catch { return false; }
@@ -101,12 +138,25 @@ export function commandAvailable(ledger: Ledger, capabilities: CapabilitiesRespo
     return !!selected && !selected.suppressed && !gearReason(selected, ledger)
       && !ledger.relationships?.bindings.some(b => b.feature_id === selected.id);
   }
+  if (op.op === "prepare_revolve_edges" || op.op === "update_revolve_corners") {
+    if (capabilities.version !== 3) return false;
+    const selected = ledger.features.find(f => f.id === op.feature_id);
+    if (!selected || selected.kind !== "revolve" || selected.suppressed || revolveReason(selected)
+      || ledger.relationships?.bindings.some(b => b.feature_id === selected.id)) return false;
+    if (op.op === "prepare_revolve_edges") return edges && !selected.parameters.corner_ids && selected.operation === "add"
+      && selected.parameters.angle === 360 && ledger.features.filter(f => !f.suppressed).length === 1;
+    if (!selected.parameters.corner_ids) return false;
+    const ids = op.corners.flatMap(c => c.id === null ? [] : [c.id]);
+    if (new Set(ids).size !== ids.length || ids.some(id => !selected.parameters.corner_ids!.includes(id))) return false;
+    try { readRevolve(op.corners.map(c => c.position.map(String)), String(op.angle)); } catch { return false; }
+    return true;
+  }
   if (op.op === "add_revolve" || op.op === "update_revolve") {
     if (!capabilities.revolve) return false;
     try { readRevolve(op.vertices.map(row => row.map(String)), String(op.angle)); } catch { return false; }
     if (op.op === "add_revolve") return true;
     const selected = ledger.features.find(f => f.id === op.feature_id);
-    return !!selected && !selected.suppressed && !revolveReason(selected)
+    return !!selected && selected.kind === "revolve" && !selected.parameters.corner_ids && !selected.suppressed && !revolveReason(selected)
       && !ledger.relationships?.bindings.some(binding => binding.feature_id === selected.id);
   }
   if (op.op === "add_linear_pattern" || op.op === "add_circular_pattern") {
@@ -118,6 +168,12 @@ export function commandAvailable(ledger: Ledger, capabilities: CapabilitiesRespo
       && (op.kind !== "extrude" || profileTargets(ledger).some(f => f.id === op.parameters.target_feature));
   }
   const feature = ledger.features.find(f => f.id === op.feature_id);
+  if (feature?.kind === "hollow_post_bore") return postBores && (op.op === "remove_feature" || op.op === "set_suppressed");
+  if (feature?.kind === "hollow_floor_boss") return floorBosses && (op.op === "remove_feature" || op.op === "set_suppressed");
+  if (feature?.kind === "hollow_floor_hole") return floorHoles && (op.op === "remove_feature" || op.op === "set_suppressed");
+  if (feature?.kind === "hollow") return hollow && (op.op === "remove_feature" || op.op === "set_suppressed");
+  if (feature?.kind === "chamfer") return edges && chamfers && (op.op === "remove_feature" || op.op === "set_suppressed");
+  if (feature?.kind === "fillet") return edges && (op.op === "remove_feature" || op.op === "set_suppressed");
   if (feature?.kind === "gear") return !!gears && !gearReason(feature, ledger)
     && (op.op === "remove_feature" || op.op === "set_suppressed");
   if (feature?.kind === "revolve") return !!capabilities.revolve && !revolveReason(feature)
@@ -201,6 +257,35 @@ export function patternCommand(data: FormData, ledger: Ledger, feature?: Pattern
     op = feature ? { op: "update_circular_pattern", feature_id: feature.id, ...settings }
       : { op: "add_circular_pattern", name, target_feature: target, ...settings };
   } else throw new Error("Choose a pattern type.");
-  if (!patternSettingsValid(op, seed)) throw new Error("Use 2–32 integer total instances, positive spacing and a supported direction, or a center away from the seed.");
+  if (!patternSettingsValid(op, seed)) throw new Error("Use 2Ã¢â‚¬â€œ32 integer total instances, positive spacing and a supported direction, or a center away from the seed.");
+  if (feature) for (const modifier of ledger.features) {
+    if ((modifier.kind !== "fillet" && modifier.kind !== "chamfer") || modifier.suppressed || modifier.parameters.edge.version !== 2) continue;
+    for (const anchor of modifier.parameters.edge.faces) {
+      if ("pattern_feature_id" in anchor && anchor.pattern_feature_id === feature.id && anchor.occurrence_index >= count)
+        throw new Error(`Finished hole ${anchor.occurrence_index + 1} would disappear. Suppress or remove its finish before reducing the count.`);
+    }
+  }
   return op;
 }
+
+export function hollowDetailCreationMessage(ledger: Ledger | undefined): string | null {
+  return ledger?.features.some(f => (f.kind === "fillet" || f.kind === "chamfer") && (f.parameters.edge.version === 5 || f.parameters.edge.version === 6 || f.parameters.edge.version === 7))
+    ? "Remove the edge finishes before adding another floor hole, post or bore; existing details can still be edited." : null;
+}
+
+function floorDetailAvailable(ledger: Ledger, hollowId: string, kind: "hollow_floor_hole" | "hollow_floor_boss" | "hollow_post_bore"): boolean {
+  if (hollowDetailCreationMessage(ledger)) return false;
+  const live=ledger.features.filter(f => !f.suppressed), owner=live[1];
+  return live.length >= 2 && owner?.kind === "hollow" && owner.id === hollowId
+    && ["box","cylinder"].includes(live[0].kind)
+    && live.slice(2).every(f => f.kind === "hollow_post_bore"
+      ? live.some(post => post.kind === "hollow_floor_boss" && post.id === f.parameters.post_feature_id && post.parameters.hollow_feature_id === hollowId)
+      : (f.kind === "hollow_floor_hole" || f.kind === "hollow_floor_boss") && f.parameters.hollow_feature_id === hollowId)
+    && live.filter(f => f.kind === kind).length < 16;
+}
+
+export const floorFrameLabels: Record<string,string> = {
+  top_face: "U = +X, V = +Y", bottom_face: "U = +X, V = -Y",
+  side_x_pos: "U = +Y, V = +Z", side_x_neg: "U = +Y, V = -Z",
+  side_y_pos: "U = +Z, V = +X", side_y_neg: "U = +Z, V = -X",
+};

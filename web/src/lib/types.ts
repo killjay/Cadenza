@@ -5,7 +5,11 @@ export * from "@cadenza/shared";
 import type { Vec3, Target, SourceFaceContext, PlanarPick, AssemblyCapabilitiesResponse } from "@cadenza/shared";
 
 export interface FeaturePromptTarget {
-  ledgerId: string; featureId?: string; face?: SourceFaceContext;
+  postBoreTarget?: { post_feature_id: string }; postBoreGeneration?: number;
+  hollowBossTarget?: { hollow_feature_id: string }; hollowBossGeneration?: number;
+  hollowFloorTarget?: { hollow_feature_id: string }; hollowFloorGeneration?: number;
+  hollowOpening?: import("@cadenza/shared").HollowOpeningReference; hollowGeneration?: number;
+  ledgerId: string; featureId?: string; face?: SourceFaceContext; edge?: import("@cadenza/shared").EdgeReference; edgeGeneration?: number; edgeOperation?: "fillet" | "chamfer";
   sessionId: string | null; revision: number; componentPath: string[] | null; sharedConfirmed: boolean;
 }
 

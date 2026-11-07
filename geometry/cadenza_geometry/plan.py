@@ -31,7 +31,7 @@ from cadenza_geometry.gear import (
     undercut_warning,
 )
 
-SUPPORTED_KINDS = {"box", "cylinder", "hole", "threaded_hole", "fastener", "gear", "cone", "sphere", "torus", "edge_fillet", "edge_chamfer", "sketch", "profile", "linear_pattern", "circular_pattern", "shell", "revolve", "loft", "extrude"}
+SUPPORTED_KINDS = {"hollow_post_bore", "hollow_floor_boss", "hollow_floor_hole", "hollow", "chamfer", "fillet", "box", "cylinder", "hole", "threaded_hole", "fastener", "gear", "cone", "sphere", "torus", "edge_fillet", "edge_chamfer", "sketch", "profile", "linear_pattern", "circular_pattern", "shell", "revolve", "loft", "extrude"}
 
 # Positive-dimension fields, by feature kind. A gear's `teeth`, `pressure_angle`
 # and `shift` are NOT here: teeth is an integer count, and shift is legitimately
@@ -46,6 +46,8 @@ _SCALARS: dict[str, tuple[str, ...]] = {
     "cone": ("bottom_diameter", "top_diameter", "height"),
     "sphere": ("diameter",),
     "torus": ("major_diameter", "minor_diameter"),
+    "fillet": ("radius",),
+    "chamfer": ("width",),
     "edge_fillet": ("radius",),
     "edge_chamfer": ("width",),
     "sketch": (),
@@ -53,6 +55,10 @@ _SCALARS: dict[str, tuple[str, ...]] = {
     "linear_pattern": ("spacing",),
     "circular_pattern": (),
     "shell": (),  # thickness can be negative
+    "hollow_post_bore": (),
+    "hollow_floor_boss": (),
+    "hollow_floor_hole": (),
+    "hollow": (),  # validated with its opening contract below
     "revolve": (), # angle can be optional (default 360)
     "loft": (),
     "extrude": ("amount",),
@@ -489,12 +495,28 @@ def _resolve_single_part(doc: dict[str, Any], meta: dict[str, Any]) -> BuildPlan
             p[nm] = fv
 
         # Extract non-scalar parameters safely
-        if kind in ("edge_fillet", "edge_chamfer"):
+        if kind in ("fillet", "chamfer"):
+            from cadenza_contracts.edge_reference import FilletParameters, ChamferParameters
+            schema = FilletParameters if kind == "fillet" else ChamferParameters
+            p.update(schema.model_validate(params).model_dump(mode="json"))
+        elif kind in ("edge_fillet", "edge_chamfer"):
             p["select_all"] = params.get("select_all", False)
             p["edge_selectors"] = params.get("edge_selectors", [])
             # Also extract length for backward compatibility of cutter primitive
             if "length" in params:
                 p["length"] = float(params["length"])
+        elif kind == "hollow_post_bore":
+            from cadenza_contracts.hollowing import HollowPostBoreParameters
+            p.update(HollowPostBoreParameters.model_validate(params).model_dump(mode="json"))
+        elif kind == "hollow_floor_boss":
+            from cadenza_contracts.hollowing import HollowFloorBossParameters
+            p.update(HollowFloorBossParameters.model_validate(params).model_dump(mode="json"))
+        elif kind == "hollow_floor_hole":
+            from cadenza_contracts.hollowing import HollowFloorHoleParameters
+            p.update(HollowFloorHoleParameters.model_validate(params).model_dump(mode="json"))
+        elif kind == "hollow":
+            from cadenza_contracts.hollowing import HollowParameters
+            p.update(HollowParameters.model_validate(params).model_dump(mode="json"))
         elif kind == "shell":
             p["thickness"] = float(params.get("thickness", 0.0))
             p["open_faces"] = params.get("open_faces", [])
@@ -538,6 +560,9 @@ def _resolve_single_part(doc: dict[str, Any], meta: dict[str, Any]) -> BuildPlan
             rot = _vec3(placement.get("rotation_deg"), (0.0, 0.0, 0.0), fid, "placement.rotation_deg")
             
         relative_to = placement.get("relative_to")
+
+        if kind in ("fillet", "chamfer") and (origin != (0.0, 0.0, 0.0) or rot != (0.0, 0.0, 0.0) or relative_to or raw.get("targets")):
+            raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, "Edge modifiers require identity placement and semantic edge references.", fid)
 
         through, depth = False, None
         if kind in ("hole", "threaded_hole"):
@@ -589,6 +614,8 @@ def _resolve_single_part(doc: dict[str, Any], meta: dict[str, Any]) -> BuildPlan
                 p["profile_normal"] = True
         elif kind == "revolve":
             p["angle"] = float(params.get("angle", 360.0))
+            if params.get("corner_ids") is not None:
+                p["corner_ids"] = list(params["corner_ids"])
             p["axis"] = _vec3(params.get("axis"), (0.0, 1.0, 0.0), fid, "axis")
             verts = params.get("vertices")
             if not isinstance(verts, list) or len(verts) < 3:
@@ -610,6 +637,18 @@ def _resolve_single_part(doc: dict[str, Any], meta: dict[str, Any]) -> BuildPlan
                 p["axis_2"] = _vec3(params.get("axis_2"), (0.0, 1.0, 0.0), fid, "axis_2")
             else:
                 p["sweep_angle"] = float(params.get("sweep_angle", 360.0))
+        elif kind == "hollow_post_bore":
+            from cadenza_contracts.hollowing import HollowPostBoreParameters
+            p.update(HollowPostBoreParameters.model_validate(params).model_dump(mode="json"))
+        elif kind == "hollow_floor_boss":
+            from cadenza_contracts.hollowing import HollowFloorBossParameters
+            p.update(HollowFloorBossParameters.model_validate(params).model_dump(mode="json"))
+        elif kind == "hollow_floor_hole":
+            from cadenza_contracts.hollowing import HollowFloorHoleParameters
+            p.update(HollowFloorHoleParameters.model_validate(params).model_dump(mode="json"))
+        elif kind == "hollow":
+            from cadenza_contracts.hollowing import HollowParameters
+            p.update(HollowParameters.model_validate(params).model_dump(mode="json"))
         elif kind == "shell":
             p["thickness"] = float(params.get("thickness", -1.0))
             if abs(p["thickness"]) < TOL:
@@ -619,19 +658,21 @@ def _resolve_single_part(doc: dict[str, Any], meta: dict[str, Any]) -> BuildPlan
         if kind == "gear":
             gear = _resolve_gear(params, p, fid)
 
-        op = raw.get("operation") or ("modify" if kind == "shell" else "subtract" if kind in ("hole", "threaded_hole") else "add")
-        if kind in ("hole", "threaded_hole") and op != "subtract":
+        op = raw.get("operation") or ("modify" if kind in ("shell", "hollow") else "subtract" if kind in ("hole", "threaded_hole", "hollow_floor_hole", "hollow_post_bore") else "add")
+        if kind == "hollow_floor_boss" and op != "add":
+            raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, "Mounting posts must be additive", fid)
+        if kind in ("hole", "threaded_hole", "hollow_floor_hole", "hollow_post_bore") and op != "subtract":
             raise _err(
                 GeometryErrorCode.INVALID_PARAMETER, f"a hole cannot have operation={op!r}", fid
             )
-        if kind in ("shell", "edge_fillet", "edge_chamfer") and op != "modify":
+        if kind in ("hollow", "fillet", "chamfer", "shell", "edge_fillet", "edge_chamfer") and op != "modify":
             # Topological fillet/chamfer operations modify the existing solid
             # If length is present, it's a legacy subtractive box cutter.
-            if kind == "shell" or (kind in ("edge_fillet", "edge_chamfer") and "length" not in p):
+            if kind in ("hollow", "fillet", "chamfer", "shell") or (kind in ("edge_fillet", "edge_chamfer") and "length" not in p):
                 raise _err(
                     GeometryErrorCode.INVALID_PARAMETER, f"{kind} must have operation='modify' when used topologically", fid
                 )
-        if kind not in ("shell", "edge_fillet", "edge_chamfer") and op == "modify":
+        if kind not in ("hollow", "fillet", "chamfer", "shell", "edge_fillet", "edge_chamfer") and op == "modify":
             raise _err(
                 GeometryErrorCode.INVALID_PARAMETER, f"{kind} cannot have operation='modify'", fid
             )

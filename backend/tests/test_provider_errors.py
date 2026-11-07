@@ -16,6 +16,48 @@ from .test_assembly_prompts import established, request as assembly_request
 from .test_sketch_prompts import seed, prompt_request
 
 
+@pytest.mark.parametrize("provider", ["anthropic", "deepseek"])
+@pytest.mark.parametrize("vocabulary", ["recipe", "multipart"])
+def test_recipe_schema_reaches_provider_and_roundtrips_without_network(monkeypatch, provider, vocabulary):
+    import json
+    import httpx
+    from copy import deepcopy
+    from .test_model_client_usage import client, install_http
+    from .test_part_recipes import flange
+    from cadenza_backend.agents.design_intents import RECIPE_CARD, RECIPE_INTENT
+    result = dict(kind="proposal", description="Create flange", operations=flange(), assumptions=[])
+    card, adapter = RECIPE_CARD, RECIPE_INTENT
+    if vocabulary == "multipart":
+        from cadenza_backend.agents.multipart_intents import CARD, INTENT
+        from .test_multipart_plans import proposal
+        result = proposal(Session())
+        card, adapter = CARD, INTENT
+    original = deepcopy(card.output_schema)
+    calls = []
+    if provider == "anthropic":
+        import anthropic
+        async def create(**kwargs):
+            schema = kwargs["tools"][0]["input_schema"]
+            assert schema["type"] == "object" and not any(k in schema for k in ("oneOf", "anyOf", "allOf"))
+            assert "PartCreationStep" in schema["$defs"]
+            calls.append(kwargs)
+            return SimpleNamespace(content=[SimpleNamespace(type="tool_use", name="emit", input={"result": result})],
+                stop_reason="tool_use", usage=None)
+        monkeypatch.setattr(anthropic, "AsyncAnthropic", lambda **kw: SimpleNamespace(messages=SimpleNamespace(create=create), close=AsyncMock()))
+    else:
+        def respond(request):
+            data = json.loads(request.content)
+            assert data["response_format"] == {"type": "json_object"}
+            assert "PartCreationStep" in json.dumps(data["messages"][1]["content"])
+            calls.append(data)
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(result)}}]})
+        install_http(monkeypatch, respond)
+    raw = asyncio.run(client(provider).complete_json(stage="machinist", agent_card=card, user="Offline recipe"))
+    parsed = adapter.validate_python(raw)
+    assert parsed.kind == "proposal"
+    assert len(calls) == 1 and card.output_schema == original
+
+
 @pytest.mark.parametrize("route,failure", [(route, failure)
     for route in ("general", "feature", "part", "assembly", "sketch")
     for failure in ("unavailable", "timeout", "invalid", "deadline")

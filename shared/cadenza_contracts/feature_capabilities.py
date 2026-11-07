@@ -51,7 +51,7 @@ class CapabilitiesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["design.capabilities"] = "design.capabilities"
     message_id: str = Field(min_length=1, max_length=200)
-    version: Literal[1, 2] = 1
+    version: Literal[1, 2, 3] = 1
 
     @model_validator(mode="before")
     @classmethod
@@ -75,16 +75,21 @@ class CapabilitiesResponse(BaseModel):
     type: Literal["design.capabilities"] = "design.capabilities"
     message_id: str
     session_id: str
-    version: Literal[1, 2] = 1
+    version: Literal[1, 2, 3] = 1
     scope: Literal["source"] = "source"
     length_unit: Literal["mm"] = "mm"
     features: list[FeatureCapability] = Field(max_length=4)
     revolve: RevolveCapability | None = None
+    revolve_edges: tuple[Literal["prepare_revolve_edges"], Literal["update_revolve_corners"]] | None = None
 
     @model_validator(mode="after")
     def version_fields(self):
-        if (self.version == 2) != (self.revolve is not None):
+        if (self.version >= 2) != (self.revolve is not None):
             raise ValueError("Revolve capability requires version 2.")
+        if self.version == 3:
+            self.revolve_edges = ("prepare_revolve_edges", "update_revolve_corners")
+        elif self.revolve_edges is not None:
+            raise ValueError("Identified revolve commands require capability version 3")
         return self
 
     @model_serializer(mode="wrap")
@@ -92,6 +97,8 @@ class CapabilitiesResponse(BaseModel):
         data = handler(self)
         if self.version == 1:
             data.pop("revolve", None)
+        if self.version < 3:
+            data.pop("revolve_edges", None)
         return data
 
 

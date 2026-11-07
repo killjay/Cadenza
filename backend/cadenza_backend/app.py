@@ -9,6 +9,7 @@ Run it:
 """
 
 import os
+import asyncio
 from contextlib import asynccontextmanager
 
 import logging
@@ -34,10 +35,18 @@ from cadenza_contracts.messages import AssemblyPrompt
 from cadenza_contracts.assembly_commands import AssemblyPromptCapabilitiesRequest
 from cadenza_backend.assembly_prompts import discovery as assembly_prompt_capabilities, handle_assembly_prompt
 from cadenza_backend.part_commands import create_part, prompt_part, rename_part
+from cadenza_backend.multipart_commands import capabilities as multipart_capabilities, start_run, stop_run
+from cadenza_backend import multipart_plans
+from cadenza_contracts.messages import MultipartPrompt
+from cadenza_contracts.multipart_commands import MultipartPlanDecision, MultipartPlanRevise, MultipartPromptCapabilitiesRequest, MultipartPlanningStatus
+from cadenza_contracts.multipart_commands import MultipartCreate, MultipartCancel, MultipartCapabilitiesRequest, MultipartStatus
 from cadenza_backend.part_views import router as part_view_router, view_part
 from cadenza_contracts.messages import PartPrompt
-from cadenza_contracts.part_commands import PartCreate, PartRename, PartViewRequest, PartCapabilitiesRequest, PartCapabilitiesResponse, PartCapabilitiesV2Response
+from cadenza_contracts.part_commands import PartCreate, PartRename, PartViewRequest, PartCapabilitiesRequest, PartCapabilitiesResponse, PartCapabilitiesV2Response, PartCapabilitiesV3Response
 from cadenza_contracts.messages import DesignPrompt, PromptCapabilitiesRequest, PromptCapabilitiesResponse
+from cadenza_contracts.hollowing import PostBoreCapabilitiesRequest, PostBoreCapabilitiesResponse, HollowBossCapabilitiesRequest, HollowBossCapabilitiesResponse, HollowCapabilitiesRequest, HollowCapabilitiesResponse, HollowHoleCapabilitiesRequest, HollowHoleCapabilitiesResponse
+from cadenza_contracts.edge_modifiers import ChamferCapabilitiesRequest, ChamferCapabilitiesResponse, EdgeCapabilitiesRequest, EdgeCapabilitiesResponse, EdgeCandidatesRequest
+from cadenza_backend.edge_modifiers import candidates as edge_candidates
 from cadenza_contracts.feature_capabilities import CapabilitiesRequest, CapabilitiesResponse, feature_capabilities, RevolveCapability
 from cadenza_contracts.feature_capabilities import PatternCapabilitiesRequest, PatternCapabilitiesResponse
 from cadenza_contracts.gear_authoring import GearCapabilitiesRequest, GearCapabilitiesResponse
@@ -257,6 +266,8 @@ def _major(version: str) -> str:
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket) -> None:
     await websocket.accept()
+    send_lock = asyncio.Lock()
+    connection_owner = object()
 
     async def emit(message: BaseModel) -> None:
         trace = diagnostics.CURRENT.get()
@@ -264,12 +275,16 @@ async def ws_endpoint(websocket: WebSocket) -> None:
             trace.rejected = True
         if trace and getattr(message, "type", "") not in ("pong", "session.ready", "ledger.updated"):
             diagnostics.event("transport.outgoing", frame=message.model_dump(mode="json"))
-        await websocket.send_text(dump_message(message))
+        async with send_lock:
+            await websocket.send_text(dump_message(message))
 
     async def emit_binary(frame: bytes) -> None:
-        await websocket.send_bytes(frame)
+        async with send_lock:
+            await websocket.send_bytes(frame)
 
     async def send_ready(current: Session) -> None:
+        await stop_run(current)
+        multipart_plans.clear_pending(current)
         current.logger.log("session.connected", revision=current.revision, project_id=current.project_id)
         async with current.lock:
             current.source_view = None
@@ -320,6 +335,9 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                     )
                     await websocket.close(code=1002)
                     return
+                if session:
+                    await stop_run(session, owner=connection_owner)
+                    multipart_plans.clear_pending(session, owner=connection_owner)
                 session = registry.get_or_create(frame.session_id)
                 await send_ready(session)
                 continue
@@ -331,8 +349,53 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                 session = registry.get_or_create(getattr(frame, "session_id", None))
                 await send_ready(session)
 
+            if isinstance(frame, (MultipartCreate, MultipartPrompt)):
+                session.touch()
+                try:
+                    if isinstance(frame, MultipartPrompt):
+                        multipart_plans.start_planning(session, frame, emit, connection_owner)
+                    else:
+                        start_run(session, frame, emit, connection_owner)
+                except CadenzaError as exc:
+                    with diagnostics.request_trace(session, frame.model_dump(mode="json")):
+                        await emit(ErrorMessage(message_id=frame.message_id, code=exc.code, message=exc.message))
+                continue
+
             with diagnostics.request_trace(session, frame.model_dump(mode="json")):
                 session.touch()
+
+                if isinstance(frame, MultipartCancel):
+                    cancelled_run = session.multipart_run
+                    if not await stop_run(session, owner=connection_owner, request_id=frame.request_id):
+                        await emit(ErrorMessage(message_id=frame.message_id, code=ErrorCode.BAD_MESSAGE,
+                            message="No matching generation is running. Use Cancel on an existing preview."))
+                    elif cancelled_run is not None:
+                        if cancelled_run.kind == "planning":
+                            await emit(MultipartPlanningStatus(message_id=cancelled_run.request_id, phase="cancelled"))
+                        else:
+                            await emit(MultipartStatus(message_id=cancelled_run.request_id, phase="cancelled",
+                                completed_sources=cancelled_run.completed_sources, total_sources=cancelled_run.total_sources,
+                                source_name=cancelled_run.source_name))
+                    continue
+                if isinstance(frame, MultipartPromptCapabilitiesRequest):
+                    await emit(multipart_plans.discovery(session, frame))
+                    continue
+                if isinstance(frame, (MultipartPlanDecision, MultipartPlanRevise)):
+                    try:
+                        if isinstance(frame, MultipartPlanRevise):
+                            await multipart_plans.revise(session, frame, emit, connection_owner)
+                        else:
+                            await multipart_plans.decide(session, frame, emit, connection_owner)
+                    except CadenzaError as exc:
+                        await emit(ErrorMessage(message_id=frame.message_id, code=exc.code, message=exc.message))
+                    continue
+                if isinstance(frame, MultipartCapabilitiesRequest):
+                    await emit(multipart_capabilities(session, frame))
+                    continue
+                if session.multipart_run is not None and not isinstance(frame, (Ping, ClientLog)):
+                    await emit(ErrorMessage(message_id=getattr(frame, "message_id", None), code=ErrorCode.BUSY,
+                        message="Wait for multipart generation to finish, or cancel it first."))
+                    continue
 
                 if session.draft and isinstance(frame, SessionReset):
                     await emit(ErrorMessage(message_id=frame.message_id, code=ErrorCode.BUSY,
@@ -340,7 +403,7 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                     continue
 
                 if isinstance(frame, (UserPrompt, SessionUndo, SessionRedo, LedgerCreate, ParameterEdit, NamedParameterEdit, SketchDimensionEdit, PreviewDecision,
-                                      DraftStart, DraftUpdate, DraftAction, DraftPrompt, DraftProposalDecision, DesignCommand, DesignPrompt, PartCreate, PartRename, PartPrompt, PartViewRequest, AssemblyCommand, AssemblyPrompt)):
+                                      DraftStart, DraftUpdate, DraftAction, DraftPrompt, DraftProposalDecision, DesignCommand, DesignPrompt, PartCreate, PartRename, PartPrompt, PartViewRequest, EdgeCandidatesRequest, AssemblyCommand, AssemblyPrompt)):
                     if session.lock.locked():
                         await emit(ErrorMessage(message_id=frame.message_id, code=ErrorCode.BUSY,
                             message="Please wait for the current action to finish."))
@@ -383,13 +446,35 @@ async def ws_endpoint(websocket: WebSocket) -> None:
 
                 elif isinstance(frame, CapabilitiesRequest):
                     await emit(CapabilitiesResponse(message_id=frame.message_id, session_id=session.id,
-                        version=frame.version, revolve=RevolveCapability() if frame.version == 2 else None, features=feature_capabilities()))
+                        version=frame.version, revolve=RevolveCapability() if frame.version >= 2 else None, features=feature_capabilities()))
 
                 elif isinstance(frame, PromptCapabilitiesRequest):
                     await emit(PromptCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
 
                 elif isinstance(frame, GearCapabilitiesRequest):
                     await emit(GearCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
+
+                elif isinstance(frame, PostBoreCapabilitiesRequest):
+                    await emit(PostBoreCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
+                elif isinstance(frame, HollowBossCapabilitiesRequest):
+                    await emit(HollowBossCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
+                elif isinstance(frame, HollowHoleCapabilitiesRequest):
+                    await emit(HollowHoleCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
+                elif isinstance(frame, HollowCapabilitiesRequest):
+                    await emit(HollowCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
+
+                elif isinstance(frame, ChamferCapabilitiesRequest):
+                    await emit(ChamferCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
+
+                elif isinstance(frame, EdgeCapabilitiesRequest):
+                    await emit(EdgeCapabilitiesResponse(message_id=frame.message_id, session_id=session.id, version=frame.version))
+
+                elif isinstance(frame, EdgeCandidatesRequest):
+                    async with session.lock:
+                        try:
+                            await edge_candidates(session, frame, emit)
+                        except CadenzaError as exc:
+                            await emit(ErrorMessage(message_id=frame.message_id, code=exc.code, message=exc.message))
 
                 elif isinstance(frame, PatternCapabilitiesRequest):
                     await emit(PatternCapabilitiesResponse(message_id=frame.message_id, session_id=session.id))
@@ -415,7 +500,7 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                             await emit(ErrorMessage(message_id=frame.message_id, code=exc.code, message=exc.message, interference=exc.interference))
 
                 elif isinstance(frame, PartCapabilitiesRequest):
-                    await emit((PartCapabilitiesV2Response if frame.version == 2 else PartCapabilitiesResponse)(message_id=frame.message_id, session_id=session.id))
+                    await emit(({1: PartCapabilitiesResponse, 2: PartCapabilitiesV2Response, 3: PartCapabilitiesV3Response}[frame.version])(message_id=frame.message_id, session_id=session.id))
 
                 elif isinstance(frame, (PartCreate, PartRename, PartPrompt, PartViewRequest)):
                     async with session.lock:
@@ -468,6 +553,7 @@ async def ws_endpoint(websocket: WebSocket) -> None:
 
                 elif isinstance(frame, SessionReset):
                     previous_session_id = session.id
+                    multipart_plans.clear_pending(session, owner=connection_owner)
                     session = registry.create(frame.name)
                     diagnostics.event("session.reset", previous_session_id=previous_session_id, new_session_id=session.id)
                     session.logger.log("session.reset_from", previous_session_id=previous_session_id)
@@ -619,3 +705,7 @@ async def ws_endpoint(websocket: WebSocket) -> None:
             await websocket.close(code=1011)
         except Exception:  # noqa: BLE001
             pass
+    finally:
+        if session:
+            await stop_run(session, owner=connection_owner)
+            multipart_plans.clear_pending(session, owner=connection_owner)

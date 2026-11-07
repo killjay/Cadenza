@@ -33,10 +33,21 @@ def test_capability_discovery_is_opt_in_and_read_only(monkeypatch):
             ws.send_json(dict(type="design.gear.capabilities", message_id="gear"))
             gear = ws.receive_json()
             assert gear["type"] == "design.gear.capabilities" and gear["teeth_max"] == 128
-            for version in (1, 2):
+            ws.send_json(dict(type="design.edge.capabilities", message_id="edge"))
+            edge = ws.receive_json()
+            assert edge["version"] == 1 and edge["operations"] == ["fillet"]
+            ws.send_json(dict(type="design.chamfer.capabilities", message_id="chamfer"))
+            chamfer = ws.receive_json()
+            assert chamfer == dict(type="design.chamfer.capabilities",message_id="chamfer",session_id=session.id,
+                version=1,operations=["chamfer"],mode="equal_distance")
+            for version in (1, 2, 3):
                 ws.send_json(dict(type="design.part.capabilities", message_id=f"part{version}", version=version))
                 part = ws.receive_json()
                 assert part["version"] == version
+                if version == 3:
+                    assert part["local_references"] is True and part["max_pattern_copies"] == 128
+                else:
+                    assert "local_references" not in part
                 assert part["starter_kinds"] == (["box", "cylinder"] if version == 1 else ["box", "cylinder", "revolve", "gear"])
             assert session.preview is marker and session.draft is marker
             assert before == (session.snapshot(), list(session.history), session.revision, len(session.artifacts))

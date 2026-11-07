@@ -3,8 +3,9 @@
 from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
-from cadenza_contracts.revolve import RevolveSettings
+from cadenza_contracts.revolve import RevolveSettings, RevolveCorner, Angle
 from cadenza_contracts.gear_authoring import GearSettings
+from cadenza_contracts.edge_modifiers import AddFillet, UpdateFillet, AddChamfer, UpdateChamfer
 
 StrictNum = Union[StrictFloat, StrictInt]
 PositiveNum = Annotated[StrictNum, Field(gt=0, allow_inf_nan=False)]
@@ -81,6 +82,26 @@ class AddRevolve(RevolveSettings):
 class UpdateRevolve(RevolveSettings):
     op: Literal["update_revolve"] = "update_revolve"
     feature_id: str = Field(pattern=r"^feat_[a-z0-9_]{1,60}$")
+
+
+class PrepareRevolveEdges(_Op):
+    op: Literal["prepare_revolve_edges"] = "prepare_revolve_edges"
+    feature_id: str = Field(pattern=r"^feat_[a-z0-9_]{1,60}$")
+
+
+class UpdateRevolveCorners(_Op):
+    op: Literal["update_revolve_corners"] = "update_revolve_corners"
+    feature_id: str = Field(pattern=r"^feat_[a-z0-9_]{1,60}$")
+    corners: list[RevolveCorner] = Field(min_length=3, max_length=64)
+    angle: Angle
+
+    @model_validator(mode="after")
+    def supported(self):
+        ids = [c.id for c in self.corners if c.id is not None]
+        if len(ids) != len(set(ids)):
+            raise ValueError("A corner identity cannot be reused")
+        RevolveSettings(vertices=[c.position for c in self.corners], angle=self.angle)
+        return self
 
 
 class AddBox(AddFeatureBase):
@@ -176,11 +197,15 @@ class UpdateCircularPattern(CircularSettings):
     feature_id: str = Field(pattern=r"^feat_[a-z0-9_]{1,60}$")
 
 
-CommandOperation = Annotated[
+from cadenza_contracts.hollowing import AddHollowPostBore, UpdateHollowPostBore, AddHollow, UpdateHollow, AddHollowFloorHole, UpdateHollowFloorHole, AddHollowFloorBoss, UpdateHollowFloorBoss
+
+GeneralCommandOperation = Annotated[
     Union[SetDimension, SetOrigin, AddFeature, SetSuppressed, RemoveFeature,
-          AddLinearPattern, AddCircularPattern, UpdateLinearPattern, UpdateCircularPattern, AddRevolve, UpdateRevolve, AddGear, UpdateGear],
+          AddLinearPattern, AddCircularPattern, UpdateLinearPattern, UpdateCircularPattern, AddRevolve, UpdateRevolve, UpdateRevolveCorners, AddGear, UpdateGear],
     Field(discriminator="op"),
 ]
+
+CommandOperation = Annotated[Union[GeneralCommandOperation, AddHollowPostBore, UpdateHollowPostBore, AddHollowFloorBoss, UpdateHollowFloorBoss, AddHollowFloorHole, UpdateHollowFloorHole, AddHollow, UpdateHollow, PrepareRevolveEdges, AddFillet, UpdateFillet, AddChamfer, UpdateChamfer], Field(discriminator="op")]
 
 
 class DesignCommand(BaseModel):

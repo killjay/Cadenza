@@ -106,6 +106,94 @@ def _find_face_by_direction(faces: List[Face], direction: str) -> Face | None:
 
 def run_probe_query(built: Any, query: dict) -> dict:
     qtype = query.get("query_type")
+    if qtype == "hollow_post":
+        from cadenza_geometry.hollow_edge_verification import split
+        from cadenza_geometry.hollow_details import admitted, bore_depth
+        try:
+            if not hasattr(built.plan,"features"):
+                raise ValueError("Choose a source part.")
+            prefix, finishes = split(built.plan)
+            _,hollow,_,details,frame,_ = admitted(prefix)
+            post = next((f for f in details if f.id == query.get("post_feature_id") and f.kind == "hollow_floor_boss"),None)
+            if post is None:
+                raise ValueError("Choose an active mounting post.")
+            bore = next((f for f in details if f.kind == "hollow_post_bore" and f.p["post_feature_id"] == post.id),None)
+            return dict(resolved=True,post={k:post.p[k] for k in ("diameter","height","center_uv")},floor_thickness_mm=hollow.p["thickness"],
+                current_bore={k:bore.p[k] for k in ("diameter","mode","depth")} if bore else None,
+                resolved_depth_mm=bore_depth(post,bore) if bore else None,
+                finish_dependencies=[dict(kind=f.kind,size_mm=f.p["radius" if f.kind=="fillet" else "width"])
+                    for f in finishes if any(a["feature_id"]==post.id for a in f.p["edge"].get("faces", []))],
+                frame=dict(origin=list(frame.origin),u=list(frame.x_dir),v=list(frame.y_dir),normal=list(frame.z_dir)))
+        except ValueError as exc:
+            return {"error":str(exc)}
+    if qtype == "hollow_floor":
+        from cadenza_geometry.hollow_edge_verification import split
+        from cadenza_geometry.hollow_details import admitted, cavity_depth
+        try:
+            if not hasattr(built.plan, "features"):
+                raise ValueError("Choose a source part.")
+            prefix, finishes = split(built.plan)
+            source, hollow, _, details, frame, _ = admitted(prefix)
+            if hollow.id != query.get("hollow_feature_id"):
+                raise ValueError("The selected Hollow owner changed.")
+            return dict(resolved=True, floor_holes=sum(d.kind == "hollow_floor_hole" for d in details),
+                floor_bosses=sum(d.kind == "hollow_floor_boss" for d in details), cavity_depth_mm=cavity_depth(source,hollow), thickness_mm=hollow.p["thickness"],
+                details=[dict(kind=d.kind,diameter=d.p["diameter"],center_uv=d.p["center_uv"],**({"height":d.p["height"]} if d.kind == "hollow_floor_boss" else {})) for d in details if d.kind != "hollow_post_bore"],
+                post_bores=[dict(d.p) for d in details if d.kind == "hollow_post_bore"],
+                finish_dependencies=[dict(kind=f.kind,size_mm=f.p["radius" if f.kind=="fillet" else "width"]) for f in finishes],
+                frame=dict(origin=list(frame.origin), u=list(frame.x_dir), v=list(frame.y_dir), normal=list(frame.z_dir)))
+        except ValueError as exc:
+            return {"error": str(exc)}
+    if qtype in ("hollow_opening", "hollow_effects"):
+        from cadenza_geometry.hollowing import opening_face, verify_hollow
+        if not hasattr(built.plan, "features"):
+            return {"error": "Choose a source part."}
+        try:
+            if qtype == "hollow_opening":
+                opening_face(built.plan, built.solid, query["opening"])
+                return {"resolved": True}
+            return verify_hollow(built.plan, built.solid)
+        except ValueError as exc:
+            return {"error": str(exc)}
+    if qtype in ("revolve_edge_effects", "revolve_preparation"):
+        from cadenza_geometry.revolve_edge_verification import verify_revolve_segments
+        if not hasattr(built.plan, "features"):
+            return {"error": "Choose a source part."}
+        try:
+            result = verify_revolve_segments(built.plan, built.solid)
+            if qtype == "revolve_preparation":
+                from copy import deepcopy
+                from cadenza_geometry.builder import build_solid
+                plan = deepcopy(built.plan)
+                if len(plan.features) != 1:
+                    raise ValueError("Preparation requires one revolve source.")
+                plan.features[0].p.pop("corner_ids", None)
+                original = build_solid(plan)
+                delta = sum(s.volume for s in original.cut(built.solid).solids()) + sum(s.volume for s in built.solid.cut(original).solids())
+                if delta > 1e-6 or abs(original.volume-built.solid.volume) > 1e-6 or any(abs(a-b) > 1e-6
+                        for a, b in zip([*original.bounding_box().min, *original.bounding_box().max], [*built.solid.bounding_box().min, *built.solid.bounding_box().max])):
+                    raise ValueError("Corner preparation changed the source geometry.")
+                result["geometry_unchanged"] = True
+            return result
+        except ValueError as exc:
+            return {"error": str(exc)}
+    if qtype == "profile_edge_effects":
+        from cadenza_geometry.profile_edge_verification import verify_profile_openings
+        if not hasattr(built.plan, "features"):
+            return {"error": "Choose a source part."}
+        try:
+            return verify_profile_openings(built.plan, built.solid)
+        except ValueError as exc:
+            return {"error": str(exc)}
+    if qtype == "edge_candidates":
+        from cadenza_geometry.edge_references import edge_candidates
+        if not hasattr(built.plan, "features") or not built.solid.is_valid or len(built.solid.solids()) != 1:
+            return {"error": "Choose one connected source part."}
+        return {"candidates": edge_candidates(built.plan, built.solid, query.get("reference_version", 1))}
+    if qtype == "source_solid":
+        if not hasattr(built.plan, "features"):
+            return {"error": "Choose an independent source part."}
+        return {"valid": bool(built.solid.is_valid), "solid_count": len(built.solid.solids())}
     if qtype == "revolve_effects":
         return _revolve_effects(built, query.get("feature_ids", []))
     if qtype == "gear_effects":
@@ -573,6 +661,10 @@ def _pattern_effects(built: Any, feature_ids: list[str]) -> dict:
 
     try:
         for pattern in selected:
+            from cadenza_geometry.pattern_instances import finished_occurrences, hole_instances
+            finishes = finished_occurrences(plan, pattern)
+            if finishes:
+                hole_instances(plan, pattern)  # Do not promote unsupported legacy patterns via modifiers.
             index = plan.features.index(pattern)
             seed = plan.by_id(pattern.p["target_feature"])
             if seed is None or seed.kind not in ("box", "cylinder", "hole") or seed.is_rotated or seed.relative_to:
@@ -616,6 +708,17 @@ def _pattern_effects(built: Any, feature_ids: list[str]) -> dict:
                         if len(floors) != 1:
                             raise ValueError(f"{pattern.id} instance {i + 1}: complete blind-hole floor did not survive")
                     candidates = []
+                    throat_extent = list(extent)
+                    if i in finishes:
+                        opening, size = finishes[i]
+                        if opening == "top_face":
+                            throat_extent[1] -= size
+                        else:
+                            if not seed.through:
+                                raise ValueError("Blind-hole floor finishing is unsupported")
+                            throat_extent[0] += size
+                        if throat_extent[1] - throat_extent[0] <= linear_tol:
+                            raise ValueError("The finished hole must retain a positive cylindrical throat")
                     for face_index, face in enumerate(built.faces):
                         if face.geom_type != GeomType.CYLINDER:
                             continue
@@ -629,14 +732,15 @@ def _pattern_effects(built: Any, feature_ids: list[str]) -> dict:
                         box = face.bounding_box()
                         normal, center = face.normal_at(), face.center()
                         inward = normal.X * (center.X - position[0]) + normal.Y * (center.Y - position[1]) < 0
-                        if inward and abs(box.min.Z - extent[0]) <= linear_tol and abs(box.max.Z - extent[1]) <= linear_tol and math.isclose(face.area, 2 * math.pi * radius * (extent[1] - extent[0]), rel_tol=1e-6, abs_tol=1e-7):
+                        if inward and abs(box.min.Z - throat_extent[0]) <= linear_tol and abs(box.max.Z - throat_extent[1]) <= linear_tol and math.isclose(face.area, 2 * math.pi * radius * (throat_extent[1] - throat_extent[0]), rel_tol=1e-6, abs_tol=1e-7):
                             candidates.append(face_index)
                     if len(candidates) != 1 or candidates[0] in matched:
                         raise ValueError(f"{pattern.id} instance {i + 1}: complete unique bore with intended extent did not survive")
                     matched.add(candidates[0])
             results.append({"feature_id": pattern.id, "requested_total": pattern.p["count"],
                             "expected_positions": placements, "copy_effects_mm3": effects,
-                            "measured_complete_bores": len(extents) if seed.kind == "hole" else None})
+                            "measured_complete_bores": len(extents) - len(finishes) if seed.kind == "hole" else None,
+                            **({"measured_finished_bores": len(finishes), "measured_verified_bores": len(extents)} if finishes else {})})
     except ValueError as exc:
         return {"error": str(exc)}
     return {"patterns": results, "elapsed_ms": (perf_counter() - start) * 1000}

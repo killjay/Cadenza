@@ -12,13 +12,15 @@ async function setup(occtOverrides = {}, globals = {}) {
     loadStep: async () => ({ volume: 10 }), getPickMesh: async () => ({ marker: "mesh" }),
     getWireframe: async () => ({ points: [], edgeGroups: [] }), ...occtOverrides };
   let handlers;
-  const socket = { connect: h => { handlers = h; }, sendLog() {}, setShownRevision() {}, sendPrompt: p => prompts.push(p), reset() {}, undo() {}, send: frame => calls.push(frame) };
+  const socket = { connect: h => { handlers = h; }, sendLog() {}, setShownRevision() {}, sendPrompt: p => prompts.push(p), reset() {}, undo() {}, send: frame => calls.push(frame),
+    sendWhenOpen: frame => { calls.push(frame); return true; } };
   const assembly = await loadModule("../src/lib/assembly.ts");
   const gear = await loadModule("../src/lib/gear.ts");
   const revolve = await loadModule("../src/lib/revolve.ts");
+  const multipart = await loadModule("../src/lib/multipart.ts");
   const featureCommands = await loadModule("../src/lib/featureCommands.ts", { "./revolve": revolve, "./gear": gear });
   const { useStore: store } = await loadModule("../src/lib/store.ts", {
-    zustand: { create }, "../workers/occtClient": { occt }, "./image": { prepareImage() {} }, "./socket": { socket }, "./featureCommands": featureCommands, "./assembly": assembly, "./revolve": revolve, "./gear": gear,
+    zustand: { create }, "../workers/occtClient": { occt }, "./image": { prepareImage() {} }, "./socket": { socket }, "./featureCommands": featureCommands, "./assembly": assembly, "./revolve": revolve, "./gear": gear, "./multipart": multipart,
   }, { window, ...globals });
   const ready = (revision = 0) => store.getState().onFrame({ type: "session.ready", session_id: "ses_test", revision,
     can_undo: revision > 0, store: { part: { revision, features: [] } }, agents_available: true });
@@ -32,14 +34,404 @@ const emptyDraft = { id: "draft_test", base_revision: 0, revision: 0, ledger_id:
 const boxCapability = { kind: "box", dimensions: ["length", "width", "height"], origin_axes: ["x", "y", "z"],
   create_operations: ["add", "subtract"], suppress: true, remove: true };
 
-test("part-v2 falls back once and gear discovery cannot release another operation", async () => {
+async function multipartSetup() {
+  const s = await setup(); s.store.getState().connect(); s.connection("open"); s.ready();
+  s.store.setState({ primaryLedgerId: "part" });
+  s.store.getState().openMultipart();
+  s.store.getState().onFrame({ type: "design.multipart.prompt.capabilities", message_id: s.store.getState().multipart.discovery,
+    primary_ledger_id: "part", base_revision: 0, available: true, can_revise: true, vision_available: false,
+    limits: { can_initialize: true, can_add_group: false } });
+  return s;
+}
+function multipartResponse(s, result, changes = {}) {
+  s.store.getState().onFrame({ type: "design.multipart.plan", message_id: s.store.getState().multipart.request?.id,
+    primary_ledger_id: "part", base_revision: 0, plan_id: "reviewed", result, ...changes });
+}
+const reviewed = { kind: "ready", plan: { target: { mode: "initialize", name: "Fixture" }, sources: [], instances: [] }, summary: "Fixture", description: "Fixture", assumptions: [], limitations: [] };
+
+test("multipart discovery, clarification and ready plans correlate without generic prompt fallback", async () => {
+  const s = await multipartSetup(); const state = () => s.store.getState();
+  assert.equal(state().promptMultipart("Create fixture"), true);
+  const id = state().multipart.request.id;
+  multipartResponse(s, reviewed, { message_id: "mp_old" });
+  assert.equal(state().busy, true); assert.equal(state().multipart.response, null);
+  multipartResponse(s, { kind: "clarification", question: "Height?" });
+  assert.equal(state().busy, false);
+  state().discoverMultipart();
+  state().onFrame({ type: "design.multipart.prompt.capabilities", message_id: state().multipart.discovery, primary_ledger_id: "part",
+    base_revision: 0, available: false, can_revise: true, vision_available: false, limits: {} });
+  assert.equal(state().promptMultipart("30 mm"), true, "availability for new work does not prevent answering owned question");
+  assert.equal(s.calls.at(-1).reply_to, "reviewed"); assert.equal(s.calls.at(-1).images, undefined);
+  multipartResponse(s, reviewed, { plan_id: "ready" });
+  state().submitComposer("Never generic"); state().startPartPrompt("Other");
+  assert.equal(s.prompts.length, 0); assert.equal(state().newPartName, null);
+  state().onFrame({ type: "error", message_id: id, code: "BAD_MESSAGE", message: "late" });
+  assert.equal(state().multipart.phase, "ready"); assert.equal(state().multipart.error, null);
+});
+
+test("multipart revision failure retains reviewed token; only matching new token can replace it", async () => {
+  const s = await multipartSetup(); const state = () => s.store.getState();
+  state().promptMultipart("Fixture"); multipartResponse(s, reviewed);
+  state().reviseMultipart(reviewed.plan); const id = state().multipart.request.id;
+  multipartResponse(s, reviewed, { plan_id: "wrong", revised_from: "foreign" });
+  assert.equal(state().multipart.response.plan_id, "reviewed"); assert.equal(state().busy, true);
+  state().onFrame({ type: "error", message_id: id, code: "BAD_MESSAGE", message: "Invalid dimension" });
+  assert.equal(state().multipart.phase, "ready"); assert.equal(state().multipart.response.plan_id, "reviewed");
+  state().reviseMultipart(reviewed.plan); multipartResponse(s, reviewed, { plan_id: "replacement", revised_from: "reviewed" });
+  state().decideMultipart("generate");
+  assert.equal(s.calls.at(-1).plan_id, "replacement"); assert.equal(s.calls.at(-1).plan, undefined);
+  const build = state().multipart.request.id;
+  state().cancelMultipart(); assert.equal(state().multipart.phase, "cancelling");
+  state().onFrame({ type: "design.multipart.status", message_id: build, phase: "cancelled" });
+  assert.equal(state().busy, false); assert.equal(state().multipart.response, null);
+  const before = s.calls.length; state().decideMultipart("generate"); assert.equal(s.calls.length, before);
+});
+
+test("disconnect and accepted edits invalidate multipart tokens; old errors cannot clear unrelated busy state", async () => {
+  const s = await multipartSetup(); const state = () => s.store.getState();
+  state().promptMultipart("Fixture"); multipartResponse(s, reviewed);
+  state().onFrame({ type: "ledger.updated", revision: 1, store: state().ledgers, can_undo: true });
+  assert.equal(state().multipart.phase, "stale");
+  const before = s.calls.length; state().decideMultipart("generate"); assert.equal(s.calls.length, before);
+  state().decideMultipart("discard"); const id = state().multipart.request.id;
+  assert.equal(s.calls.at(-1).base_revision, 0, "discard uses exact stored base even after edits");
+  s.connection("closed"); assert.equal(state().multipart.response, null); assert.equal(state().busy, false);
+  s.connection("open"); s.store.setState({ busy: true });
+  state().onFrame({ type: "error", message_id: id, code: "BAD_MESSAGE", message: "late" });
+  assert.equal(state().busy, true);
+});
+
+test("multipart build admission refusal retains plan; publication racing cancel leaves normal preview controls", async () => {
+  const s = await multipartSetup(); const state = () => s.store.getState();
+  state().promptMultipart("Fixture"); multipartResponse(s, reviewed);
+  state().decideMultipart("generate");
+  state().onFrame({ type: "error", message_id: state().multipart.request.id, code: "BUSY", message: "Another action is finishing" });
+  assert.equal(state().multipart.response.plan_id, "reviewed"); assert.equal(state().multipart.phase, "ready");
+  state().decideMultipart("generate"); const build = state().multipart.request.id;
+  state().onFrame({ type: "design.multipart.status", message_id: build, phase: "admitted" });
+  state().cancelMultipart(); const cancel = state().multipart.cancelId;
+  s.store.setState({ loadPreview: p => { s.store.setState({ preview: p, busy: false }); } });
+  state().onFrame({ type: "design.preview", message_id: build, preview_id: "candidate", base_revision: 0 });
+  state().onFrame({ type: "error", message_id: cancel, code: "BAD_MESSAGE", message: "Use Cancel on the preview" });
+  assert.equal(state().multipart.phase, "preview"); assert.equal(state().multipart.request, null);
+  assert.equal(state().preview.preview_id, "candidate"); assert.equal(state().busy, false);
+});
+
+test("edge candidates correlate with source, revision and generation; discovery never releases other work", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  const id=s.store.getState().edgeDiscovery;
+  const cap={type:"design.edge.capabilities",message_id:id,session_id:"ses_test",version:1,curves:["line","circle"],operations:["fillet"]};
+  s.store.getState().onFrame({...cap,session_id:"old"});assert.equal(s.store.getState().edgeAvailable,false);
+  s.store.getState().onFrame(cap);assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({primaryLedgerId:"part",model:{source:"server",revision:0,pickMs:1},busy:false});
+  s.store.getState().setEdgeMode("part");const view=s.store.getState().edgeView;assert.ok(view);
+  const response={type:"design.edge.candidates",message_id:view.id,session_id:"ses_test",ledger_id:"part",base_revision:0,
+    candidates:[{id:"edge_0",label:"Rim",reference:{version:1,curve:"circle"},points:[[1,0,0],[0,1,0],[1,0,0]]}]};
+  s.store.getState().onFrame({...response,base_revision:1});assert.equal(s.store.getState().edgeView.loading,true);
+  s.store.getState().onFrame(response);s.store.getState().selectEdge("edge_0");assert.equal(s.store.getState().edgeView.selected,"edge_0");
+  s.store.setState({geometryGeneration:s.store.getState().geometryGeneration+1});assert.equal(s.store.getState().edgeView,null);
+  s.store.getState().onFrame(response);assert.equal(s.store.getState().edgeView,null);
+  s.store.setState({busy:true});s.store.getState().onFrame({type:"error",message_id:id,code:"BAD_MESSAGE",message:"late"});
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().edgeAvailable,true);
+  s.connection("closed");assert.equal(s.store.getState().edgeAvailable,false);
+});
+
+test("revolve edge discovery falls back through v3, v2 and v1 without releasing unrelated work", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  const id=s.store.getState().edgeDiscovery;
+  assert.equal(s.calls.find(c=>c.message_id===id).version,7);
+  s.store.setState({busy:true});
+  s.store.getState().onFrame({type:"error",message_id:id,code:"BAD_MESSAGE",message:"Unsupported version"});
+  const v6=s.calls.at(-1);assert.equal(v6.version,6);
+  s.store.getState().onFrame({type:"error",message_id:v6.message_id,code:"BAD_MESSAGE",message:"Unsupported version"});
+  const v5=s.calls.at(-1);assert.equal(v5.version,5);
+  s.store.getState().onFrame({type:"error",message_id:v5.message_id,code:"BAD_MESSAGE",message:"Unsupported version"});
+  const v4=s.calls.at(-1);assert.equal(v4.version,4);
+  s.store.getState().onFrame({type:"error",message_id:v4.message_id,code:"BAD_MESSAGE",message:"Unsupported version"});
+  const v3=s.calls.at(-1);assert.equal(v3.version,3);
+  s.store.getState().onFrame({type:"error",message_id:v3.message_id,code:"BAD_MESSAGE",message:"Unsupported version"});
+  const v2=s.calls.at(-1);assert.equal(v2.version,2);
+  s.store.getState().onFrame({type:"error",message_id:v2.message_id,code:"BAD_MESSAGE",message:"Unsupported version"});
+  const fallback=s.calls.at(-1);assert.equal(fallback.type,"design.edge.capabilities");assert.equal(fallback.version,undefined);
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().edgeVersion,1);
+  const cap={type:"design.edge.capabilities",session_id:"ses_test",version:1,curves:["line","circle"],operations:["fillet"]};
+  s.store.getState().onFrame({...cap,message_id:id,version:2,reference_versions:[1,2],pattern_classes:["linear_row","circular_full"]});
+  assert.equal(s.store.getState().edgeAvailable,false);
+  s.store.getState().onFrame({...cap,message_id:fallback.message_id});assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({primaryLedgerId:"part",model:{source:"server",revision:0,pickMs:1},busy:false});
+  s.store.getState().setEdgeMode("part");assert.equal(s.calls.at(-1).reference_version,undefined);
+  s.connection("closed");assert.equal(s.store.getState().edgeVersion,1);assert.equal(s.store.getState().edgeView,null);
+});
+
+test("v5 hollow edges require exact metadata and retain owners through numeric and AI requests", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  const id=s.store.getState().edgeDiscovery;
+  const cap={type:"design.edge.capabilities",message_id:id,session_id:"ses_test",version:5,curves:["line","circle"],operations:["fillet"],reference_versions:[1,2,3,4,5],pattern_classes:["linear_row","circular_full"],profile_classes:["rectangle","circle"],revolve_classes:["rectilinear_full"],hollow_classes:["cup_rims","floor_hole_openings","post_tops","post_bore_entrances"],max_hollow_finishes:8};
+  s.store.getState().onFrame({...cap,max_hollow_finishes:99});assert.equal(s.store.getState().edgeAvailable,false);
+  s.store.setState({edgeDiscovery:id});s.store.getState().onFrame(cap);assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({primaryLedgerId:"part",ledgers:{part:{project_id:"part",features:[]}},busy:false,
+    model:{source:"server",revision:0,pickMs:1},capabilities:{features:[boxCapability]},featurePromptAvailable:true,agentsAvailable:true,explicitSourceScope:true});
+  s.store.getState().setEdgeMode("part");const request=s.calls.at(-1);assert.equal(request.reference_version,5);
+  const edge={version:5,curve:"circle",input_after_feature_id:"feat_bore",hollow_feature_id:"feat_hollow",faces:[
+    {feature_id:"feat_bore",feature_kind:"hollow_post_bore",operation:"subtract",role:"bore_side"},
+    {feature_id:"feat_post",feature_kind:"hollow_floor_boss",operation:"add",role:"post_top"}]};
+  const response={...request,session_id:"ses_test",candidates:[{id:"edge_1",label:"Post bore entrance",reference:edge,points:[[1,0,0],[0,1,0],[1,0,0]]}]};
+  s.store.getState().onFrame(response);s.store.getState().selectEdge("edge_1");
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Finish",radius:.2,edge}]);assert.deepEqual(s.calls.at(-1).operations[0].edge,edge);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge);
+  assert.equal(s.store.getState().submitFeaturePrompt("Round this opening 0.2 mm"),true);assert.deepEqual(s.calls.at(-1).edge,edge);
+  s.store.setState({busy:false,edgeVersion:4});const count=s.calls.length;
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Finish",radius:.2,edge}]);assert.equal(s.calls.length,count);
+});
+
+test("v6 rectangular rims are chamfer-only and retain the complete perimeter through numeric and AI requests", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  const id=s.store.getState().edgeDiscovery;
+  const cap={type:"design.edge.capabilities",message_id:id,session_id:"ses_test",version:6,curves:["line","circle"],operations:["fillet"],reference_versions:[1,2,3,4,5,6],pattern_classes:["linear_row","circular_full"],profile_classes:["rectangle","circle"],revolve_classes:["rectilinear_full"],hollow_classes:["cup_rims","floor_hole_openings","post_tops","post_bore_entrances"],max_hollow_finishes:8,rectangular_rims:{operations:["chamfer"],selection:"complete_perimeter"}};
+  s.store.getState().onFrame({...cap,rectangular_rims:{operations:["fillet"],selection:"complete_perimeter"}});assert.equal(s.store.getState().edgeAvailable,false);
+  s.store.setState({edgeDiscovery:id});s.store.getState().onFrame(cap);assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({primaryLedgerId:"part",ledgers:{part:{project_id:"part",features:[]}},busy:false,
+    model:{source:"server",revision:0,pickMs:1},capabilities:{features:[boxCapability]},featurePromptAvailable:true,agentsAvailable:true,explicitSourceScope:true,chamferAvailable:true});
+  s.store.getState().setEdgeMode("part");const request=s.calls.at(-1);assert.equal(request.reference_version,6);
+  const edge={version:6,curve:"rectangular_loop",input_after_feature_id:"feat_bore",stock_feature_id:"feat_stock",hollow_feature_id:"feat_hollow",opening_role:"top_face",perimeter:"outer"};
+  const response={...request,session_id:"ses_test",candidates:[{id:"edge_1",label:"Post bore entrance",reference:edge,points:[[1,0,0],[0,1,0],[1,0,0]]}]};
+  s.store.getState().onFrame(response);s.store.getState().selectEdge("edge_1");
+  const before=s.calls.length;
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Wrong",radius:.2,edge}]);
+  s.store.getState().startEdgePrompt("part",edge,"fillet");
+  assert.equal(s.calls.length,before);assert.equal(s.store.getState().featurePromptTarget,null);
+  s.store.getState().previewFeatureCommand("part",[{op:"add_chamfer",name:"Finish",width:.2,edge}]);assert.deepEqual(s.calls.at(-1).operations[0].edge,edge);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge,"chamfer");
+  assert.equal(s.store.getState().submitFeaturePrompt("Chamfer this whole rim 0.2 mm"),true);assert.deepEqual(s.calls.at(-1).edge,edge);
+  s.store.setState({busy:false,edgeVersion:5});const count=s.calls.length;
+  s.store.getState().previewFeatureCommand("part",[{op:"add_chamfer",name:"Finish",width:.2,edge}]);assert.equal(s.calls.length,count);
+});
+
+test("v7 round requests retain the whole perimeter and refuse stale or downgraded support", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  const id=s.store.getState().edgeDiscovery;
+  const cap={type:"design.edge.capabilities",message_id:id,session_id:"ses_test",version:7,curves:["line","circle"],operations:["fillet"],reference_versions:[1,2,3,4,5,6,7],pattern_classes:["linear_row","circular_full"],profile_classes:["rectangle","circle"],revolve_classes:["rectilinear_full"],hollow_classes:["cup_rims","floor_hole_openings","post_tops","post_bore_entrances"],max_hollow_finishes:8,rectangular_rims:{operations:["fillet","chamfer"],selection:"complete_perimeter"}};
+  s.store.getState().onFrame({...cap,rectangular_rims:{operations:["chamfer"],selection:"complete_perimeter"}});
+  assert.equal(s.store.getState().edgeAvailable,false);
+  s.store.setState({edgeDiscovery:id});s.store.getState().onFrame(cap);
+  assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({primaryLedgerId:"part",ledgers:{part:{project_id:"part",features:[]}},busy:false,
+    model:{source:"server",revision:0,pickMs:1},capabilities:{features:[boxCapability]},featurePromptAvailable:true,agentsAvailable:true,explicitSourceScope:true,chamferAvailable:true});
+  s.store.getState().setEdgeMode("part");const request=s.calls.at(-1);
+  assert.equal(request.reference_version,7);
+  const edge={version:7,curve:"rectangular_loop",input_after_feature_id:"feat_bore",stock_feature_id:"feat_stock",hollow_feature_id:"feat_hollow",opening_role:"top_face",perimeter:"inner"};
+  const response={...request,session_id:"ses_test",candidates:[{id:"rim_inner",label:"Inner rim",reference:edge,points:[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,0]]}]};
+  s.store.getState().onFrame({...response,base_revision:99});assert.equal(s.store.getState().edgeView.loading,true);
+  s.store.getState().onFrame(response);s.store.getState().selectEdge("rim_inner");
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Round rim",radius:.5,edge}]);
+  assert.deepEqual(s.calls.at(-1).operations[0].edge,edge);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge,"fillet");
+  assert.equal(s.store.getState().submitFeaturePrompt("Round the selected rim to .5 mm"),true);
+  assert.deepEqual(s.calls.at(-1).edge,edge);assert.equal(s.calls.at(-1).edge_operation ?? "fillet","fillet");
+  s.store.setState({busy:false,edgeVersion:6});const before=s.calls.length;
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Round rim",radius:.5,edge}]);
+  s.store.getState().startEdgePrompt("part",edge,"fillet");assert.equal(s.calls.length,before);
+});
+
+test("v2 pattern edges require negotiated support and retain exact occurrence on numeric and AI requests", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  const id=s.store.getState().edgeDiscovery;
+  s.store.getState().onFrame({type:"design.edge.capabilities",message_id:id,session_id:"ses_test",version:2,curves:["line","circle"],operations:["fillet"],reference_versions:[1,2],pattern_classes:["linear_row","circular_full"]});
+  assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({primaryLedgerId:"part",ledgers:{part:{project_id:"part",features:[]}},busy:false,
+    model:{source:"server",revision:0,pickMs:1},capabilities:{features:[boxCapability]},featurePromptAvailable:true,agentsAvailable:true,explicitSourceScope:true});
+  s.store.getState().setEdgeMode("part");const request=s.calls.at(-1);assert.equal(request.reference_version,2);
+  const edge={version:2,curve:"circle",input_after_feature_id:"feat_pattern",faces:[
+    {feature_id:"feat_seed",feature_kind:"hole",operation:"subtract",role:"bore",pattern_feature_id:"feat_pattern",pattern_kind:"circular_pattern",occurrence_index:2},
+    {feature_id:"feat_stock",feature_kind:"box",operation:"add",role:"top_face"}]};
+  const response={...request,session_id:"ses_test",candidates:[{id:"edge_3",label:"Hole 3",reference:edge,points:[[1,0,0],[0,1,0],[1,0,0]]}]};
+  s.store.getState().onFrame(response);s.store.getState().selectEdge("edge_3");assert.equal(s.store.getState().edgeView.selected,"edge_3");
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Finish",radius:1,edge}]);assert.deepEqual(s.calls.at(-1).operations[0].edge,edge);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge);
+  assert.equal(s.store.getState().submitFeaturePrompt("Round this opening 1 mm"),true);assert.deepEqual(s.calls.at(-1).edge,edge);
+  s.store.setState({busy:false,edgeVersion:1});const count=s.calls.length;
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Finish",radius:1,edge}]);assert.equal(s.calls.length,count);
+  s.store.getState().setEdgeMode("part");const view=s.store.getState().edgeView;
+  s.store.getState().onFrame({...response,message_id:view.id});assert.equal(s.store.getState().edgeView.candidates.length,0);
+  assert.match(s.store.getState().edgeView.error,/version/);
+});
+
+test("profile edge numeric and AI requests preserve entity identity and obey the negotiated ceiling", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  const id=s.store.getState().edgeDiscovery;
+  s.store.getState().onFrame({type:"design.edge.capabilities",message_id:id,session_id:"ses_test",version:3,
+    curves:["line","circle"],operations:["fillet"],reference_versions:[1,2,3],pattern_classes:["linear_row","circular_full"],profile_classes:["rectangle","circle"]});
+  assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({primaryLedgerId:"part",ledgers:{part:{project_id:"part",features:[]}},busy:false,
+    model:{source:"server",revision:0,pickMs:1},capabilities:{features:[boxCapability]},featurePromptAvailable:true,agentsAvailable:true,explicitSourceScope:true});
+  s.store.getState().setEdgeMode("part");const request=s.calls.at(-1);assert.equal(request.reference_version,3);
+  const anchor={feature_id:"feat_extrusion",feature_kind:"extrude",operation:"add",profile_id:"feat_profile"};
+  const edge={version:3,curve:"circle",input_after_feature_id:"feat_extrusion",faces:[
+    {...anchor,role:"bore",entity_id:"ent_bore"},{...anchor,role:"top_face",entity_id:null}]};
+  const response={...request,session_id:"ses_test",candidates:[{id:"edge_profile",label:"Opening 1",reference:edge,points:[[1,0,0],[0,1,0],[1,0,0]]}]};
+  s.store.getState().onFrame(response);s.store.getState().selectEdge("edge_profile");
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Finish",radius:1,edge}]);assert.deepEqual(s.calls.at(-1).operations[0].edge,edge);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge);
+  assert.equal(s.store.getState().submitFeaturePrompt("Round this opening 1 mm"),true);assert.deepEqual(s.calls.at(-1).edge,edge);
+  s.store.setState({busy:false,edgeVersion:2});const count=s.calls.length;
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Finish",radius:1,edge}]);assert.equal(s.calls.length,count);
+  s.store.getState().setEdgeMode("part");const view=s.store.getState().edgeView;
+  s.store.getState().onFrame({...response,message_id:view.id});assert.equal(s.store.getState().edgeView.candidates.length,0);
+  assert.match(s.store.getState().edgeView.error,/version/);
+});
+
+test("edge fallback cannot be upgraded by an inconsistent higher-version response", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  s.store.getState().onFrame({type:"error",message_id:s.store.getState().edgeDiscovery,code:"BAD_MESSAGE",message:"Unsupported version"});
+  assert.equal(s.store.getState().edgeVersion,6);
+  s.store.getState().onFrame({type:"error",message_id:s.store.getState().edgeDiscovery,code:"BAD_MESSAGE",message:"Unsupported version"});
+  assert.equal(s.store.getState().edgeVersion,5);
+  s.store.getState().onFrame({type:"error",message_id:s.store.getState().edgeDiscovery,code:"BAD_MESSAGE",message:"Unsupported version"});
+  assert.equal(s.store.getState().edgeVersion,4);
+  s.store.getState().onFrame({type:"error",message_id:s.store.getState().edgeDiscovery,code:"BAD_MESSAGE",message:"Unsupported version"});
+  assert.equal(s.store.getState().edgeVersion,3);
+  s.store.getState().onFrame({type:"error",message_id:s.store.getState().edgeDiscovery,code:"BAD_MESSAGE",message:"Unsupported version"});
+  assert.equal(s.store.getState().edgeVersion,2);
+  s.store.getState().onFrame({type:"design.edge.capabilities",message_id:s.store.getState().edgeDiscovery,session_id:"ses_test",version:3,
+    curves:["line","circle"],operations:["fillet"],reference_versions:[1,2,3],pattern_classes:["linear_row","circular_full"],profile_classes:["rectangle","circle"]});
+  assert.equal(s.store.getState().edgeAvailable,false);
+});
+
+test("old-server uncorrelated version rejection falls back only for edge discovery", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  const other=s.store.getState().partDiscovery;
+  s.store.setState({busy:true});
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message:"Invalid frame",
+    detail:"1 validation error\ndesign.edge.capabilities.version\nExtra inputs are not permitted"});
+  assert.equal(s.calls.at(-1).version,6);
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message:"Invalid frame",
+    detail:"1 validation error\ndesign.edge.capabilities.version\nExtra inputs are not permitted"});
+  assert.equal(s.calls.at(-1).version,5);
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message:"Invalid frame",
+    detail:"1 validation error\ndesign.edge.capabilities.version\nExtra inputs are not permitted"});
+  assert.equal(s.calls.at(-1).version,4);
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message:"Invalid frame",
+    detail:"1 validation error\ndesign.edge.capabilities.version\nExtra inputs are not permitted"});
+  assert.equal(s.calls.at(-1).version,3);
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message:"Invalid frame",
+    detail:"1 validation error\ndesign.edge.capabilities.version\nExtra inputs are not permitted"});
+  assert.equal(s.calls.at(-1).version,2);
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message:"Invalid frame",
+    detail:"1 validation error\ndesign.edge.capabilities.version\nExtra inputs are not permitted"});
+  assert.equal(s.calls.at(-1).type,"design.edge.capabilities");assert.equal(s.calls.at(-1).version,undefined);
+  assert.equal(s.store.getState().partDiscovery,other);assert.equal(s.store.getState().busy,true);
+  const calls=s.calls.length;
+  s.store.getState().onFrame({type:"error",message_id:s.store.getState().edgeDiscovery,code:"BAD_MESSAGE",message:"Unavailable"});
+  assert.equal(s.calls.length,calls);assert.equal(s.store.getState().edgeAvailable,false);assert.equal(s.store.getState().busy,true);
+});
+
+test("chamfer capability is optional and never unlocks unrelated work or disables fillets", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  const id=s.store.getState().chamferDiscovery;
+  s.store.setState({edgeAvailable:true,busy:true});
+  const cap={type:"design.chamfer.capabilities",message_id:id,session_id:"ses_test",version:1,operations:["chamfer"],mode:"equal_distance"};
+  s.store.getState().onFrame({...cap,session_id:"old"});assert.equal(s.store.getState().chamferAvailable,false);
+  s.store.getState().onFrame(cap);assert.equal(s.store.getState().chamferAvailable,true);
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.setState({chamferDiscovery:"unknown",chamferAvailable:false});
+  s.store.getState().onFrame({type:"error",message_id:"unknown",code:"BAD_MESSAGE",message:"Unsupported capability"});
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().edgeAvailable,true);
+  s.store.getState().onFrame({...cap,message_id:"unknown"});assert.equal(s.store.getState().chamferAvailable,false);
+  s.connection("closed");assert.equal(s.store.getState().chamferDiscovery,null);
+});
+
+test("chamfer numeric and AI actions pin operation and require independent capability", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  const edge={version:1,curve:"circle",input_after_feature_id:"feat_stock",faces:[]};
+  s.store.setState({primaryLedgerId:"part",ledgers:{part:{project_id:"part",metadata:{name:"Body"},features:[]}},
+    edgeAvailable:true,featurePromptAvailable:true,agentsAvailable:true,explicitSourceScope:true,
+    capabilities:{features:[boxCapability]},busy:false,model:{source:"server",revision:0,pickMs:1}});
+  const count=s.calls.length;
+  s.store.getState().previewFeatureCommand("part",[{op:"add_chamfer",name:"Bevel",width:1,edge}]);
+  s.store.getState().startEdgePrompt("part",edge,"chamfer");
+  assert.equal(s.calls.length,count);assert.equal(s.store.getState().featurePromptTarget,null);
+  s.store.setState({chamferAvailable:true});
+  s.store.getState().previewFeatureCommand("part",[{op:"add_chamfer",name:"Bevel",width:1,edge}]);
+  assert.equal(s.calls.at(-1).operations[0].width,1);assert.equal(s.prompts.length,0);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge,"chamfer");
+  assert.equal(s.store.getState().featurePromptTarget.edgeOperation,"chamfer");
+  assert.equal(s.store.getState().submitFeaturePrompt("Chamfer 2 mm on each face"),true);
+  assert.equal(s.calls.at(-1).edge_operation,"chamfer");assert.deepEqual(s.calls.at(-1).edge,edge);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge,"chamfer");
+  s.store.setState({chamferAvailable:false});
+  assert.equal(s.store.getState().submitFeaturePrompt("Chamfer 3 mm"),false);
+});
+
+test("fillet numeric preview has no prompt call; selected edge AI is pinned and shared consent is retained", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  const edge={version:1,curve:"circle",input_after_feature_id:"feat_stock",faces:[]};
+  s.store.setState({primaryLedgerId:"part",ledgers:{part:{project_id:"part",metadata:{name:"Body"},features:[]}},
+    edgeAvailable:true,featurePromptAvailable:true,agentsAvailable:true,explicitSourceScope:true,
+    capabilities:{features:[boxCapability]},busy:false,model:{source:"server",revision:0,pickMs:1}});
+  s.store.getState().previewFeatureCommand("part",[{op:"add_fillet",name:"Rim",radius:1,edge}]);
+  assert.equal(s.calls.at(-1).type,"design.command");assert.equal(s.prompts.length,0);
+  s.store.setState({busy:false});s.store.getState().startEdgePrompt("part",edge);
+  assert.deepEqual(s.store.getState().featurePromptTarget.edge,edge);
+  assert.equal(s.store.getState().submitFeaturePrompt("Round this edge to 2 mm"),true);
+  assert.deepEqual(s.calls.at(-1).edge,edge);assert.equal(s.calls.at(-1).feature_id,null);
+  s.store.setState({busy:false,sessionRevision:1});
+  assert.equal(s.store.getState().submitFeaturePrompt("3 mm"),false);
+});
+
+test("part-v3 rejects incomplete discovery and only prompts with all required capabilities", async () => {
+  const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
+  s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
+    session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  const discovery=s.store.getState().partDiscovery;
+  const cap={type:"design.part.capabilities",message_id:discovery,session_id:"ses_test",version:3,
+    starter_kinds:["box","cylinder","revolve","gear"],max_sources:32,max_operations:32,source_view:true,
+    local_references:true,pattern_operations:["add_linear_pattern","add_circular_pattern"],max_pattern_copies:128};
+  s.store.getState().onFrame({...cap,session_id:"old"});assert.equal(s.store.getState().partCapabilities,null);
+  s.store.getState().onFrame({...cap,local_references:false});assert.equal(s.store.getState().partCapabilities,null);
+  s.store.setState({partDiscovery:discovery});s.store.getState().onFrame(cap);
+  assert.equal(s.store.getState().partCapabilities.version,3);
+  s.store.setState({newPartName:"Flange",gearCapabilities:{version:1},capabilities:{features:[boxCapability],revolve:{}},patternCapabilities:null});
+  assert.equal(s.store.getState().submitPartPrompt("Create flange"),true);
+  assert.equal(s.calls.at(-1).creation_version,2);
+  s.store.setState({busy:false,partRequest:null,patternCapabilities:{version:1}});
+  assert.equal(s.store.getState().submitPartPrompt("Create patterned flange"),true);
+  assert.equal(s.calls.at(-1).creation_version,3);
+  assert.equal(s.store.getState().previewInput.newPartName,"Flange");
+  s.store.getState().onFrame({type:"error",message_id:discovery,code:"BAD_MESSAGE",message:"Late discovery"});
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().partCapabilities.version,3);
+  s.store.setState({busy:false,partRequest:null});
+  s.store.getState().createPart("Box",[{op:"add_feature",kind:"box",name:"Stock",operation:"add",placement:{},parameters:{length:10,width:10,height:5}}]);
+  assert.equal(s.calls.at(-1).creation_version,2);assert.equal(s.calls.at(-1).operations[0].op,"add_feature");
+  s.connection("closed");assert.equal(s.store.getState().partCapabilities,null);
+});
+
+test("part-v3 falls back through v2 once and gear discovery cannot release another operation", async () => {
   const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
   s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
     session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
   const first=s.store.getState().partDiscovery, gearId=s.store.getState().gearDiscovery;
-  assert.equal(s.calls.find(c=>c.message_id===first).version,2);
+  assert.equal(s.calls.find(c=>c.message_id===first).version,3);
   s.store.setState({busy:true});
   s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message:"Version rejected",detail:"design.part.capabilities.version\nExtra inputs are not permitted"});
+  const second=s.store.getState().partDiscovery;
+  assert.equal(s.calls.find(c=>c.message_id===second).version,2);
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message_id:first,message:"Late rejection"});
+  assert.equal(s.store.getState().partDiscovery,second);
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message_id:second,message:"Version rejected"});
   const retry=s.store.getState().partDiscovery;
   assert.notEqual(first,retry);assert.equal(s.store.getState().busy,true);
   assert.equal(s.calls.find(c=>c.message_id===retry).version,undefined);
@@ -58,6 +450,7 @@ test("gear discovery is exact and new parts require both creation and operation 
   const s=await setup();s.store.getState().connect();s.connection("open");s.ready();
   s.store.getState().onFrame({type:"design.capabilities",message_id:s.store.getState().capabilityRequest,
     session_id:"ses_test",version:1,scope:"source",length_unit:"mm",features:[boxCapability]});
+  s.store.getState().onFrame({type:"error",code:"BAD_MESSAGE",message_id:s.store.getState().partDiscovery,message:"Version rejected"});
   s.store.getState().onFrame({type:"design.part.capabilities",session_id:"ses_test",message_id:s.store.getState().partDiscovery,
     version:2,starter_kinds:["box","cylinder","revolve","gear"],max_sources:32,max_operations:32,source_view:true});
   const op={op:"add_gear",name:"Drive",operation:"add",module:1,teeth:24,height:5,pressure_angle_deg:20,shift:0,placement:{origin:[0,0,0],rotation_deg:[0,0,0]}};
@@ -74,12 +467,15 @@ const commandLedger = { project_id: "part", features: [{ id: "feat_box", kind: "
   placement: { origin: [0, 0, 0], rotation_deg: [0, 0, 0], relative_to: null } }], relationships: { parameters: {}, bindings: [] } };
 const widthCommand = [{ op: "set_dimension", feature_id: "feat_box", parameter: "width", value: 30 }];
 
-test("revolve discovery falls back once on correlated rejection and ignores stale replies", async () => {
+test("revolve discovery falls back through v2/v1 on correlated rejection and ignores stale replies", async () => {
   const s = await setup(); s.store.getState().connect(); s.connection("open"); s.ready();
   const first = s.store.getState().capabilityRequest;
-  assert.equal(s.calls.find(c => c.message_id === first).version, 2);
+  assert.equal(s.calls.find(c => c.message_id === first).version, 3);
   s.store.setState({busy:true});
   s.store.getState().onFrame({type:"error", code:"BAD_MESSAGE", message_id:first, message:"Unsupported version"});
+  const second = s.store.getState().capabilityRequest;
+  assert.equal(s.calls.find(c => c.message_id === second).version, 2);
+  s.store.getState().onFrame({type:"error", code:"BAD_MESSAGE", message_id:second, message:"Unsupported version"});
   const retry = s.store.getState().capabilityRequest;
   assert.notEqual(first, retry);
   assert.equal(s.store.getState().busy, true);
@@ -92,7 +488,7 @@ test("revolve discovery falls back once on correlated rejection and ignores stal
   assert.equal(s.store.getState().capabilities.revolve, undefined);
   s.connection("closed"); assert.equal(s.store.getState().capabilities, null);
   s.connection("open"); s.ready();
-  assert.equal(s.store.getState().capabilityVersion, 2);
+  assert.equal(s.store.getState().capabilityVersion, 3);
 });
 
 test("v2 discovery requires complete revolve metadata before enabling commands", async () => {
@@ -106,8 +502,162 @@ test("v2 discovery requires complete revolve metadata before enabling commands",
   assert.equal(s.store.getState().capabilities.revolve.axis, "+Y");
 });
 
+test("post-bore discovery and AI pin owner, generation and source without changing hollow capability", async () => {
+  const s=await promptSetup(), id=s.store.getState().postBoreDiscovery;
+  const response={type:"design.post_bore.capabilities",message_id:id,session_id:"ses_test",version:1,
+    operations:["add_hollow_post_bore","update_hollow_post_bore"],modes:["blind","to_floor"],owner_kinds:["hollow_floor_boss"],max_bores:16,one_per_post:true,preserves_floor:true};
+  s.store.getState().onFrame({...response,message_id:"stale"});assert.equal(s.store.getState().postBoreAvailable,false);
+  s.store.getState().onFrame(response);assert.equal(s.store.getState().postBoreAvailable,true);
+  assert.equal(s.store.getState().hollowAvailable,false);
+  const ledger=structuredClone(commandLedger);ledger.features.push({id:"feat_hollow",kind:"hollow",suppressed:false},{id:"feat_post",kind:"hollow_floor_boss",suppressed:false,parameters:{hollow_feature_id:"feat_hollow",diameter:8,height:14,center_uv:[0,0]}});
+  s.store.setState({selectedSourceId:"part",selectedSourcePath:null,geometryGeneration:3,ledgers:{part:ledger}});
+  const refuse=e=>e.preventDefault();s.window.addEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().startPostBorePrompt("part","feat_post");assert.equal(s.store.getState().featurePromptTarget,null);
+  s.window.removeEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().startPostBorePrompt("part","feat_post");
+  assert.equal(s.store.getState().featurePromptTarget.postBoreTarget.post_feature_id,"feat_post");
+  assert.equal(s.store.getState().submitFeaturePrompt("Centred 4 mm mounting post"),true);
+  assert.equal(s.calls.at(-1).post_bore_target.post_feature_id,"feat_post");
+  s.store.getState().onFrame({type:"error",message_id:s.calls.at(-1).message_id,code:"BAD_MESSAGE",message:"Retry"});
+  s.store.setState({geometryGeneration:4});assert.equal(s.store.getState().submitFeaturePrompt("6 mm"),false);
+  s.connection("closed");assert.equal(s.store.getState().postBoreAvailable,false);
+});
+
+test("old server post-bore refusal keeps other capabilities and busy state", async () => {
+  const s=await promptSetup(),id=s.store.getState().postBoreDiscovery;
+  s.store.setState({busy:true,hollowAvailable:true});
+  s.store.getState().onFrame({type:"error",message_id:id,code:"BAD_MESSAGE",message:"Unknown"});
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().hollowAvailable,true);
+  assert.equal(s.store.getState().postBoreAvailable,false);assert.equal(s.store.getState().postBoreDiscovery,null);
+});
+
+test("mounting-post discovery and AI pin owner, generation and source without changing hollow capability", async () => {
+  const s=await promptSetup(), id=s.store.getState().hollowBossDiscovery;
+  const response={type:"design.hollow_boss.capabilities",message_id:id,session_id:"ses_test",version:1,
+    operations:["add_hollow_floor_boss","update_hollow_floor_boss"],mode:"solid_floor_post",source_kinds:["box","cylinder"],max_posts:16};
+  s.store.getState().onFrame({...response,message_id:"stale"});assert.equal(s.store.getState().hollowBossAvailable,false);
+  s.store.getState().onFrame(response);assert.equal(s.store.getState().hollowBossAvailable,true);
+  assert.equal(s.store.getState().hollowAvailable,false);
+  const ledger=structuredClone(commandLedger);ledger.features.push({id:"feat_hollow",kind:"hollow",suppressed:false});
+  s.store.setState({selectedSourceId:"part",selectedSourcePath:null,geometryGeneration:3,ledgers:{part:ledger}});
+  const refuse=e=>e.preventDefault();s.window.addEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().startFloorBossPrompt("part","feat_hollow");assert.equal(s.store.getState().featurePromptTarget,null);
+  s.window.removeEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().startFloorBossPrompt("part","feat_hollow");
+  assert.equal(s.store.getState().featurePromptTarget.hollowBossTarget.hollow_feature_id,"feat_hollow");
+  assert.equal(s.store.getState().submitFeaturePrompt("Centred 4 mm mounting post"),true);
+  assert.equal(s.calls.at(-1).hollow_boss_target.hollow_feature_id,"feat_hollow");
+  s.store.getState().onFrame({type:"error",message_id:s.calls.at(-1).message_id,code:"BAD_MESSAGE",message:"Retry"});
+  s.store.setState({geometryGeneration:4});assert.equal(s.store.getState().submitFeaturePrompt("6 mm"),false);
+  s.connection("closed");assert.equal(s.store.getState().hollowBossAvailable,false);
+});
+
+test("old server mounting-post refusal keeps other capabilities and busy state", async () => {
+  const s=await promptSetup(),id=s.store.getState().hollowBossDiscovery;
+  s.store.setState({busy:true,hollowAvailable:true});
+  s.store.getState().onFrame({type:"error",message_id:id,code:"BAD_MESSAGE",message:"Unknown"});
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().hollowAvailable,true);
+  assert.equal(s.store.getState().hollowBossAvailable,false);assert.equal(s.store.getState().hollowBossDiscovery,null);
+});
+
+test("floor-hole discovery and AI pin owner, generation and source without changing hollow capability", async () => {
+  const s=await promptSetup(), id=s.store.getState().hollowHoleDiscovery;
+  const response={type:"design.hollow_hole.capabilities",message_id:id,session_id:"ses_test",version:1,
+    operations:["add_hollow_floor_hole","update_hollow_floor_hole"],mode:"through_floor",source_kinds:["box","cylinder"],max_holes:16};
+  s.store.getState().onFrame({...response,message_id:"stale"});assert.equal(s.store.getState().hollowHoleAvailable,false);
+  s.store.getState().onFrame(response);assert.equal(s.store.getState().hollowHoleAvailable,true);
+  assert.equal(s.store.getState().hollowAvailable,false);
+  const ledger=structuredClone(commandLedger);ledger.features.push({id:"feat_hollow",kind:"hollow",suppressed:false});
+  s.store.setState({selectedSourceId:"part",selectedSourcePath:null,geometryGeneration:3,ledgers:{part:ledger}});
+  const refuse=e=>e.preventDefault();s.window.addEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().startFloorHolePrompt("part","feat_hollow");assert.equal(s.store.getState().featurePromptTarget,null);
+  s.window.removeEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().startFloorHolePrompt("part","feat_hollow");
+  assert.equal(s.store.getState().featurePromptTarget.hollowFloorTarget.hollow_feature_id,"feat_hollow");
+  assert.equal(s.store.getState().submitFeaturePrompt("Centred 4 mm floor hole"),true);
+  assert.equal(s.calls.at(-1).hollow_floor_target.hollow_feature_id,"feat_hollow");
+  s.store.getState().onFrame({type:"error",message_id:s.calls.at(-1).message_id,code:"BAD_MESSAGE",message:"Retry"});
+  s.store.setState({geometryGeneration:4});assert.equal(s.store.getState().submitFeaturePrompt("6 mm"),false);
+  s.connection("closed");assert.equal(s.store.getState().hollowHoleAvailable,false);
+});
+
+test("old server floor-hole refusal keeps other capabilities and busy state", async () => {
+  const s=await promptSetup(),id=s.store.getState().hollowHoleDiscovery;
+  s.store.setState({busy:true,hollowAvailable:true});
+  s.store.getState().onFrame({type:"error",message_id:id,code:"BAD_MESSAGE",message:"Unknown"});
+  assert.equal(s.store.getState().busy,true);assert.equal(s.store.getState().hollowAvailable,true);
+  assert.equal(s.store.getState().hollowHoleAvailable,false);assert.equal(s.store.getState().hollowHoleDiscovery,null);
+});
+
+test("hollow discovery is correlated and independent; prompts preserve opening and reject stale generation", async () => {
+  const s = await promptSetup();
+  const id = s.store.getState().hollowDiscovery;
+  const response = {type:"design.hollow.capabilities",message_id:id,session_id:"ses_test",version:1,
+    operations:["add_hollow","update_hollow"],direction:"inward",source_kinds:["box","cylinder"],max_openings:1};
+  s.store.getState().onFrame({...response,message_id:"stale"});assert.equal(s.store.getState().hollowAvailable,false);
+  s.store.getState().onFrame(response);assert.equal(s.store.getState().hollowAvailable,true);
+  const ledger = structuredClone(commandLedger);ledger.features[0].operation="add";ledger.features[0].targets=[];
+  s.store.setState({selectedSourceId:"part",selectedSourcePath:null,geometryGeneration:3,ledgers:{part:ledger}});
+  const opening={version:1,input_after_feature_id:"feat_box",face:{feature_id:"feat_box",feature_kind:"box",operation:"add",role:"top_face"}};
+  s.store.getState().startHollowPrompt("part",opening);
+  assert.deepEqual(s.store.getState().featurePromptTarget.hollowOpening,opening);
+  assert.equal(s.store.getState().submitFeaturePrompt("Use 2 mm walls"),true);
+  assert.deepEqual(s.calls.at(-1).hollow_opening,opening);
+  s.store.getState().onFrame({type:"error",message_id:s.calls.at(-1).message_id,code:"BAD_MESSAGE",message:"Retry"});
+  s.store.setState({geometryGeneration:4});
+  assert.equal(s.store.getState().submitFeaturePrompt("Use 4 mm walls"),false);
+  s.connection("closed");assert.equal(s.store.getState().hollowAvailable,false);
+});
+
+test("source face changes and deselection preserve unsent hollow drafts until discard", async () => {
+  const s=await setup();
+  const source={ledgerId:"part",revision:0,generation:5,componentPath:null};
+  const first={mode:"face",faceHash:10,source},second={mode:"face",faceHash:11,source};
+  s.store.setState({sessionRevision:0,geometryGeneration:5,selectedSourceId:"part",selectedSourcePath:null,
+    sourceView:{ledger_id:"part"},model:{source:"source",colorMode:true,pickMs:1},selections:[first]});
+  const refuse=event=>event.preventDefault();s.window.addEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().select(second);assert.equal(s.store.getState().selections[0].faceHash,10);
+  s.store.getState().select(null);assert.equal(s.store.getState().selections.length,1);
+  s.window.removeEventListener("cadenza:discard-numeric-edits",refuse);
+  s.store.getState().select(second);assert.equal(s.store.getState().selections[0].faceHash,11);
+  s.store.getState().select(null);assert.equal(s.store.getState().selections.length,0);
+});
+
+test("hollow capability rejection cannot unlock a concurrent mutation", async () => {
+  const s=await promptSetup(),id=s.store.getState().hollowDiscovery;
+  s.store.setState({busy:true});
+  s.store.getState().onFrame({type:"error",message_id:id,code:"BAD_MESSAGE",message:"Unknown discovery"});
+  assert.equal(s.store.getState().hollowAvailable,false);assert.equal(s.store.getState().hollowDiscovery,null);
+  assert.equal(s.store.getState().busy,true);assert.ok(s.store.getState().capabilities);
+});
+
+test("identified revolve AI edits require v3 both when targeting and submitting", async () => {
+  const s = await promptSetup();
+  const feature = { id:"feat_turn", kind:"revolve", operation:"add", suppressed:false,
+    parameters:{ vertices:[[0,0],[20,0],[20,40],[0,40]], angle:360, axis:[0,1,0],
+      corner_ids:["corner_a","corner_b","corner_c","corner_d"] },
+    placement:{origin:[0,0,0],rotation_deg:[0,0,0],relative_to:null} };
+  const capabilities = {...s.store.getState().capabilities, version:2,
+    revolve:{operations:["add_revolve","update_revolve"],profile_plane:"XY",axis:"+Y",angle_unit:"deg",max_vertices:64}};
+  s.store.setState({ledgers:{part:{...commandLedger,features:[feature]}},capabilities});
+  s.store.getState().startFeaturePrompt("part","feat_turn");
+  assert.equal(s.store.getState().featurePromptTarget,null);
+  s.store.setState({capabilities:{...capabilities,version:3,revolve_edges:["prepare_revolve_edges","update_revolve_corners"]}});
+  s.store.getState().startFeaturePrompt("part","feat_turn");
+  assert.equal(s.store.getState().featurePromptTarget.featureId,"feat_turn");
+  s.store.setState({capabilities});
+  assert.equal(s.store.getState().submitFeaturePrompt("Extend this shaft to 50 mm"),false);
+  assert.equal(s.calls.filter(f=>f?.type==="design.prompt").length,0);
+  s.store.setState({capabilities:{...capabilities,version:3,revolve_edges:["prepare_revolve_edges","update_revolve_corners"]}});
+  assert.equal(s.store.getState().submitFeaturePrompt("Extend this shaft to 50 mm"),true);
+  assert.equal(s.calls.at(-1).feature_id,"feat_turn");
+});
+
 test("legacy uncorrelated version-field rejection enables one v1 retry", async () => {
   const s = await setup(); s.store.getState().connect(); s.connection("open"); s.ready();
+  s.store.getState().onFrame({type:"error", code:"BAD_MESSAGE", message:"Could not parse that frame.",
+    detail:"1 validation error for tagged-union\ndesign.capabilities.version\n  Extra inputs are not permitted"});
+  assert.equal(s.store.getState().capabilityVersion, 2);
   s.store.getState().onFrame({type:"error", code:"BAD_MESSAGE", message:"Could not parse that frame.",
     detail:"1 validation error for tagged-union\ndesign.capabilities.version\n  Extra inputs are not permitted"});
   assert.equal(s.store.getState().capabilityVersion, 1);

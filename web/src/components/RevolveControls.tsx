@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useStore } from "../lib/store";
 import type { CommandOperation, Ledger, RevolveFeature } from "../lib/types";
 import { readRevolve, revolveReason } from "../lib/revolve";
@@ -12,11 +12,19 @@ export function RevolveControls({ ledger, feature, newPart }: { ledger?: Ledger;
   const state = useStore();
   const initialRows = feature ? feature.parameters.vertices.map(row => row.map(String)) : defaultRows;
   const initialAngle = String(feature?.parameters.angle ?? 360);
+  const nextRow = useRef(0);
+  const initialIds = feature?.parameters.corner_ids ?? initialRows.map(() => null);
+  const [rowIds, setRowIds] = useState<(string | null)[]>(initialIds);
+  const [rowKeys, setRowKeys] = useState(() => initialRows.map((_, i) => initialIds[i] ?? `draft_${nextRow.current++}`));
+  const [requestId, setRequestId] = useState<string>();
+  const requestError = requestId ? state.conversation.find(item => item.kind === "error" && item.error?.requestId === requestId) : undefined;
+  useEffect(() => setRequestId(undefined), [ledger?.project_id, feature?.id, state.sessionId, state.sessionRevision]);
   const [rows, setRows] = useState(initialRows), [angle, setAngle] = useState(initialAngle);
   const [name, setName] = useState("Turned feature"), [operation, setOperation] = useState<"add" | "subtract">("add");
   const [origin, setOrigin] = useState(["0", "0", "0"]), [rotation, setRotation] = useState(["90", "0", "0"]);
   const [error, setError] = useState(""), [dirty, setDirty] = useState(false);
   const reset = () => {
+    setRowIds(initialIds); setRowKeys(initialRows.map((_, i) => initialIds[i] ?? `draft_${nextRow.current++}`)); setRequestId(undefined);
     setRows(initialRows); setAngle(initialAngle); setOrigin(["0", "0", "0"]); setRotation(["90", "0", "0"]);
     setName("Turned feature"); setOperation("add"); setDirty(false); setError("");
   };
@@ -30,7 +38,7 @@ export function RevolveControls({ ledger, feature, newPart }: { ledger?: Ledger;
     window.addEventListener("cadenza:discard-numeric-edits", guard);
     return () => window.removeEventListener("cadenza:discard-numeric-edits", guard);
   });
-  const unavailable = !state.capabilities?.revolve || (!!newPart && state.partCapabilities?.version !== 2);
+  const unavailable = !state.capabilities?.revolve || (!!feature?.parameters.corner_ids && state.capabilities?.version !== 3) || (!!newPart && state.partCapabilities?.version !== 2 && state.partCapabilities?.version !== 3);
   const reason = feature ? revolveReason(feature) : null;
   const bound = feature && ledger?.relationships?.bindings.some(b => b.feature_id === feature.id);
   const blocked = state.busy || !!state.preview || !!state.draft || state.draftStarting || state.sourceLoading
@@ -51,6 +59,11 @@ export function RevolveControls({ ledger, feature, newPart }: { ledger?: Ledger;
     {feature && <p>Placement retained: {feature.placement.origin.join(", ")} mm; rotation {feature.placement.rotation_deg.join(", ")}°.</p>}
     {feature && ledger && <button className="text-accent disabled:opacity-40" disabled={disabled || !state.agentsAvailable || !state.featurePromptAvailable}
       onClick={() => state.startFeaturePrompt(ledger.project_id, feature.id)}>Edit with AI</button>}
+    {feature && ledger && !feature.parameters.corner_ids && state.capabilities?.version === 3 && state.edgeAvailable && state.edgeVersion === 4 && <div className="my-2">
+      <p>Enable persistent corners before finishing full-circle, radial/axial edges. This preserves the shape and saves in the newer project format.</p>
+      <button type="button" className="text-accent disabled:opacity-40" disabled={disabled || dirty}
+        onClick={() => setRequestId(state.previewFeatureCommand(ledger.project_id, [{ op: "prepare_revolve_edges", feature_id: feature.id }]))}>Enable edge finishing</button>
+    </div>}
     <form aria-label={feature ? "Edit revolve" : "Create revolve"} onSubmit={event => {
       event.preventDefault(); if (disabled) return;
       try {
@@ -63,7 +76,9 @@ export function RevolveControls({ ledger, feature, newPart }: { ledger?: Ledger;
         const title = (newPart?.name ?? name).trim();
         if (!feature && (!title || title.length > 100)) throw Error("Enter a feature name of 1–100 characters.");
         setError("");
-        if (feature && ledger) state.previewFeatureCommand(ledger.project_id, [{ op: "update_revolve", feature_id: feature.id, ...settings }]);
+        if (feature && ledger) setRequestId(state.previewFeatureCommand(ledger.project_id, [feature.parameters.corner_ids
+          ? { op: "update_revolve_corners", feature_id: feature.id, corners: settings.vertices.map((position, i) => ({ id: rowIds[i], position })), angle: settings.angle }
+          : { op: "update_revolve", feature_id: feature.id, ...settings }]));
         else {
           const op: Extract<CommandOperation, { op: "add_revolve" }> = { op: "add_revolve", name: title, operation: newPart ? "add" : operation, ...settings,
             placement: { origin: vector(origin), rotation_deg: vector(rotation), relative_to: null } };
@@ -83,15 +98,15 @@ export function RevolveControls({ ledger, feature, newPart }: { ledger?: Ledger;
         <label className="block">Angle (degrees)<NumericInput aria-label="Revolve angle (degrees)" required min="0" max="360"
           step="any" value={angle} onChange={e => setAngle(e.target.value)} className={inputClass} /></label>
         <table className="w-full"><thead><tr><th>Radius X (mm)</th><th>Axial Y (mm)</th><th>Corner</th></tr></thead>
-          <tbody>{rows.map((row, index) => <tr key={index}>{row.map((value, axis) => <td key={axis}>
+          <tbody>{rows.map((row, index) => <tr key={rowKeys[index]}>{row.map((value, axis) => <td key={axis}>
             <NumericInput aria-label={`Corner ${index+1} ${axis ? "axial Y" : "radius X"} (mm)`} required step="any"
               min={axis ? -1e6 : 0} max={1e6} value={value} className={inputClass}
               onChange={e => setRows(rows.map((p, i) => i === index ? p.map((v, a) => a === axis ? e.target.value : v) : p))} />
           </td>)}<td><button type="button" aria-label={`Remove corner ${index+1}`} disabled={rows.length <= 3}
-            className="text-accent disabled:opacity-40" onClick={() => { setRows(rows.filter((_, i) => i !== index)); setDirty(true); }}>Remove</button></td></tr>)}</tbody>
+            className="text-accent disabled:opacity-40" onClick={() => { setRows(rows.filter((_, i) => i !== index)); setRowIds(rowIds.filter((_, i) => i !== index)); setRowKeys(rowKeys.filter((_, i) => i !== index)); setDirty(true); }}>Remove</button></td></tr>)}</tbody>
         </table>
         <button type="button" disabled={rows.length >= 64} className="text-accent disabled:opacity-40"
-          onClick={() => { setRows([...rows, ["", ""]]); setDirty(true); }}>Add corner</button>
+          onClick={() => { setRows([...rows, ["", ""]]); setRowIds([...rowIds, null]); setRowKeys([...rowKeys, `draft_${nextRow.current++}`]); setDirty(true); }}>Add corner</button>
         {points.length > 0 && <figure><svg role="img" aria-label="Revolve profile preview, independently scaled axes" viewBox="0 0 200 200" className="h-40 w-full">
           <path d="M20 10V185H190" fill="none" stroke="currentColor" strokeDasharray="4" />
           <polygon points={plot} fill="currentColor" fillOpacity=".15" stroke="currentColor" />
@@ -109,6 +124,7 @@ export function RevolveControls({ ledger, feature, newPart }: { ledger?: Ledger;
         <div className="flex gap-3"><button className="text-accent" disabled={!!feature && !dirty}>Preview revolve</button>
           <button type="button" className="text-accent" onClick={reset}>Reset</button></div>
       </fieldset>
+      {requestError && <p role="alert" className="text-red">{requestError.text} The accepted part is unchanged.</p>}
       {error && <p role="alert" className="text-red">{error}</p>}
     </form>
     {feature && ledger && !unavailable && !reason && <div className="my-2 flex gap-3">

@@ -30,6 +30,7 @@ function describe(sel: NonNullable<ReturnType<typeof useStore.getState>["selecti
 
 export function Composer({ active = true }: { active?: boolean }) {
   const attachments = useStore((s) => s.attachments);
+  const multipart = useStore(s => s.multipart);
   const attaching = useStore((s) => s.attaching);
   const busy = useStore((s) => s.busy || !!s.faceAttachment);
   const limits = useStore((s) => s.limits);
@@ -91,7 +92,7 @@ export function Composer({ active = true }: { active?: boolean }) {
   const affected = featureTarget ? rows.filter(row => row.source?.project_id === featureTarget.ledgerId) : [];
   const occurrence = featureTarget?.componentPath ? affected.find(row => row.path === featureTarget.componentPath!.join("/")) : null;
   const scopeSupported = explicitScope || (!featureTarget?.componentPath && affected.length <= 1);
-  const canSend = !sourceLoading && (!selectedSourceId || !!featureTarget || !!newPartName) && !busy && !preview && !draft && !draftStarting
+  const canSend = !multipart.active && !sourceLoading && (!selectedSourceId || !!featureTarget || !!newPartName) && !busy && !preview && !draft && !draftStarting
     && !assemblyBlocked && !featureBlocked
     && (assemblyTarget ? !!assemblyCap?.available && connection === "open" && text.trim() !== ""
         && (!attachments.length || assemblyCap.vision_available)
@@ -119,7 +120,7 @@ export function Composer({ active = true }: { active?: boolean }) {
       if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
         && target !== areaRef.current) return;
       const state = useStore.getState();
-      if (state.draft || state.draftStarting || state.preview) return;
+      if (state.draft || state.draftStarting || state.preview || state.multipart.active) return;
       e.preventDefault();
       if (!active) window.dispatchEvent(new Event("cadenza:assistant"));
       void addFiles(files);
@@ -151,7 +152,7 @@ export function Composer({ active = true }: { active?: boolean }) {
       e.preventDefault();
       setDragging(false);
       const state = useStore.getState();
-      if (state.draft || state.draftStarting || state.preview) return;
+      if (state.draft || state.draftStarting || state.preview || state.multipart.active) return;
       const files = imageFilesFrom(e.dataTransfer);
       if (files.length) { window.dispatchEvent(new Event("cadenza:assistant")); void addFiles(files); }
     };
@@ -184,6 +185,12 @@ export function Composer({ active = true }: { active?: boolean }) {
         dragging ? "border-accent bg-accent/10" : "border-hairline"
       }`}
     >
+      <div className="mb-2 text-11">
+        {multipart.active ? <p>Multipart planning is active. <button type="button" className="text-accent" onClick={() => window.dispatchEvent(new Event("cadenza:multipart"))}>
+          {multipart.phase === "ready" ? "Review plan" : "Open Plan"}</button>. Discard it before using another AI mode.</p>
+          : <button type="button" className="text-accent disabled:opacity-40" disabled={busy || !!preview || !!draft || draftStarting || connection !== "open" || sourceLoading}
+            onClick={() => useStore.getState().openMultipart()}>{primary?.assembly ? "Add a group with AI" : "Create parts & assembly"}</button>}
+      </div>
       {(assemblyTarget || assemblyBlocked) && <div className="mb-2 rounded border border-accent/40 p-2 text-11" role="status">
         {assemblyTarget ? <>
           <div>Assembly AI: {owner?.metadata.name} / {{ definition: "Add parts", instance: "Edit instance", attachment: "Edit attachment" }[assemblyTarget.target.kind]}</div>
@@ -205,7 +212,7 @@ export function Composer({ active = true }: { active?: boolean }) {
           onClick={() => useStore.getState().startPartPrompt(null)}>Cancel creation mode</button>
       </div>}
       {featureTarget && <div className="mb-2 rounded border border-accent/40 p-2 text-11" role="status">
-        <div>{featureTarget.face ? featureTarget.face.mode === "edit_feature" ? "Edit this feature" : "Add on this face" : featureTarget.featureId ? "Edit with AI" : "Add with AI"}: {ledgers[featureTarget.ledgerId]?.metadata.name ?? "Part"}
+        <div>{featureTarget.postBoreTarget ? "Add post bore" : featureTarget.hollowBossTarget ? "Add mounting post" : featureTarget.hollowFloorTarget ? "Add through-floor hole" : featureTarget.hollowOpening ? "Hollow selected opening" : featureTarget.edge ? featureTarget.edgeOperation === "chamfer" ? "Chamfer selected edge" : "Round selected edge" : featureTarget.face ? featureTarget.face.mode === "edit_feature" ? "Edit this feature" : "Add on this face" : featureTarget.featureId ? "Edit with AI" : "Add with AI"}: {ledgers[featureTarget.ledgerId]?.metadata.name ?? "Part"}
           {featureTarget.featureId && ` / ${ledgers[featureTarget.ledgerId]?.features.find(f => f.id === featureTarget.featureId)?.name || "Selected feature"}`}</div>
         {occurrence && <p>Selected part: {occurrence.labels.join(" / ")}</p>}
         <p className="text-10 text-ink-3">Dimensions and feature positions use this source's coordinates (mm), not assembly placement. Review before Apply; attachments may reposition connected parts.</p>

@@ -39,6 +39,21 @@ async function setup() {
   return { socket, connect, frames, geometry, blob, ready };
 }
 
+test("transient plan commands are never queued or replayed after disconnect", async () => {
+  const s = await setup();
+  const frame = { type: "design.multipart.plan.decision", message_id: "mp_1", action: "generate", plan_id: "old", base_revision: 0, primary_ledger_id: "root" };
+  assert.equal(s.socket.sendWhenOpen(frame), false);
+  const ws = s.connect();
+  assert.equal(ws.sent.some(f => f.message_id === frame.message_id), false);
+  assert.equal(s.socket.sendWhenOpen(frame), true);
+  ws.readyState = 3;
+  assert.equal(s.socket.sendWhenOpen({ ...frame, message_id: "mp_2" }), false);
+  const next = s.connect();
+  assert.equal(next.sent.some(f => f.message_id?.startsWith("mp_")), false);
+  next.send = () => { throw Error("closed during send"); };
+  assert.equal(s.socket.sendWhenOpen(frame), false);
+});
+
 test("manifest controls assembly of reversed blobs; stale and unsolicited blobs are dropped", async () => {
   const s = await setup(), ws = s.connect();
   ws.receive(s.blob(1, "glb")); ws.receive(s.blob(1, "step"));

@@ -1,5 +1,6 @@
 """DesignCommand compiler mapping semantic operations to PatchOp."""
 from typing import Any, Callable
+from uuid import uuid4
 
 from cadenza_backend.contracts_bridge import CadenzaError, ErrorCode, PatchOp, feature_by_id, new_feature_id
 from cadenza_backend.design import stage_operations
@@ -11,9 +12,11 @@ from cadenza_contracts.feature_capabilities import is_addable, is_origin_editabl
 from cadenza_contracts.parameters import dimension_edit_path
 from cadenza_contracts.design_commands import AddLinearPattern, AddCircularPattern, UpdateLinearPattern, UpdateCircularPattern
 from cadenza_contracts.patterns import DIRECTIONS, actual_radius, pattern_reason, seed_reason
-from cadenza_contracts.design_commands import AddRevolve, UpdateRevolve, AddGear, UpdateGear
+from cadenza_contracts.design_commands import AddRevolve, UpdateRevolve, PrepareRevolveEdges, UpdateRevolveCorners, AddGear, UpdateGear
 from cadenza_contracts.gear_authoring import GearSettings, gear_reason
-from cadenza_contracts.revolve import revolve_reason
+from cadenza_contracts.revolve import revolve_reason, revolve_edges_reason
+from cadenza_contracts.hollowing import AddHollowPostBore, UpdateHollowPostBore, post_bore_reason, AddHollow, UpdateHollow, hollow_source_reason, AddHollowFloorHole, UpdateHollowFloorHole, AddHollowFloorBoss, UpdateHollowFloorBoss, floor_detail_reason
+from cadenza_contracts.edge_modifiers import AddFillet, UpdateFillet, AddChamfer, UpdateChamfer
 
 
 def compile_command(session: Any, request: DesignCommand) -> list[PatchOp]:
@@ -30,6 +33,45 @@ def compile_source_command(ledger, request: DesignCommand) -> list[PatchOp]:
     removed_feature_ids: set[str] = {op.feature_id for op in request.operations if isinstance(op, RemoveFeature)}
     
     for op in request.operations:
+        if isinstance(op, AddHollowPostBore):
+            reason = post_bore_reason([f.model_dump(mode="json") for f in ledger.features],op.post_feature_id,adding=True)
+            if reason or ledger.assembly is not None or len(request.operations)!=1:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE,reason or "Add one post bore in a separate preview.")
+            fid = new_feature_id(); added_features.add(fid)
+            patches.append(PatchOp(op="add",ledger_id=request.ledger_id,path="/features/-",value=dict(id=fid,name=op.name,
+                kind="hollow_post_bore",operation="subtract",parameters=dict(post_feature_id=op.post_feature_id,diameter=op.diameter,mode=op.mode,depth=op.depth))))
+            continue
+        if isinstance(op, (AddHollowFloorHole, AddHollowFloorBoss)):
+            boss = isinstance(op, AddHollowFloorBoss)
+            kind = "hollow_floor_boss" if boss else "hollow_floor_hole"
+            reason = floor_detail_reason([f.model_dump(mode="json") for f in ledger.features], op.hollow_feature_id, adding_kind=kind)
+            if reason or ledger.assembly is not None or len(request.operations) != 1:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, reason or "Add one floor detail in a separate preview.")
+            fid = new_feature_id()
+            added_features.add(fid)
+            patches.append(PatchOp(op="add", ledger_id=request.ledger_id, path="/features/-", value=dict(
+                id=fid, name=op.name, kind=kind, operation="add" if boss else "subtract",
+                parameters=dict(hollow_feature_id=op.hollow_feature_id, diameter=op.diameter, center_uv=list(op.center_uv), **(dict(height=op.height) if isinstance(op, AddHollowFloorBoss) else {})))))
+            continue
+        if isinstance(op, AddHollow):
+            reason = hollow_source_reason([f.model_dump(mode="json") for f in ledger.features], op.opening.model_dump(mode="json"))
+            if reason or ledger.assembly is not None or len(request.operations) != 1:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, reason or "Hollow one source in a separate preview.")
+            fid = new_feature_id()
+            added_features.add(fid)
+            patches.append(PatchOp(op="add", ledger_id=request.ledger_id, path="/features/-", value=dict(
+                id=fid, name=op.name, kind="hollow", operation="modify",
+                parameters=dict(thickness=op.thickness, direction="inward", opening=op.opening.model_dump(mode="json")))))
+            continue
+        if isinstance(op, (AddFillet, AddChamfer)):
+            if ledger.assembly is not None:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, "Choose a source part for edge finishing.")
+            fid = new_feature_id()
+            added_features.add(fid)
+            patches.append(PatchOp(op="add", ledger_id=request.ledger_id, path="/features/-", value=dict(
+                id=fid, name=op.name, kind="fillet" if isinstance(op, AddFillet) else "chamfer", operation="modify",
+                parameters=dict(edge=op.edge.model_dump(mode="json"), **(dict(radius=op.radius) if isinstance(op, AddFillet) else dict(width=op.width))))))
+            continue
         if isinstance(op, AddGear):
             if ledger.assembly is not None:
                 raise CadenzaError(ErrorCode.BAD_MESSAGE, "Gears belong to a source part.")
@@ -125,7 +167,46 @@ def compile_source_command(ledger, request: DesignCommand) -> list[PatchOp]:
 
         is_suppressed = getattr(feature, "suppressed", feature.get("suppressed") if isinstance(feature, dict) else False)
 
-        if isinstance(op, UpdateGear):
+        if isinstance(op, UpdateHollowPostBore):
+            if feature.kind != "hollow_post_bore" or is_suppressed:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE,"Choose an active post bore.")
+            key = f"/features/{op.feature_id}"
+            if any(k == key or k.startswith(key+"/") for k in modified_targets):
+                raise CadenzaError(ErrorCode.BAD_MESSAGE,"Conflicting post-bore updates")
+            modified_targets.add(key)
+            patches.append(PatchOp(op="replace",ledger_id=request.ledger_id,path=key+"/parameters",value=dict(
+                post_feature_id=feature.parameters.post_feature_id,diameter=op.diameter,mode=op.mode,depth=op.depth)))
+        elif isinstance(op, (UpdateHollowFloorHole, UpdateHollowFloorBoss)):
+            kind = "hollow_floor_boss" if isinstance(op, UpdateHollowFloorBoss) else "hollow_floor_hole"
+            if feature.kind != kind or is_suppressed:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, "Choose an active floor detail.")
+            assert feature.kind == "hollow_floor_hole" or feature.kind == "hollow_floor_boss"
+            key = f"/features/{op.feature_id}"
+            if any(k == key or k.startswith(key + "/") for k in modified_targets):
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, "Conflicting floor-detail updates")
+            modified_targets.add(key)
+            patches.append(PatchOp(op="replace", ledger_id=request.ledger_id, path=key+"/parameters", value=dict(
+                hollow_feature_id=feature.parameters.hollow_feature_id, diameter=op.diameter, center_uv=list(op.center_uv), **(dict(height=op.height) if isinstance(op, UpdateHollowFloorBoss) else {}))))
+        elif isinstance(op, UpdateHollow):
+            if feature.kind != "hollow" or is_suppressed:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, "Choose an active Hollow feature.")
+            key = f"/features/{op.feature_id}"
+            if any(k == key or k.startswith(key + "/") for k in modified_targets):
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, "Conflicting hollow updates")
+            modified_targets.add(key)
+            patches.append(PatchOp(op="replace", ledger_id=request.ledger_id, path=key+"/parameters/thickness", value=op.thickness))
+
+        elif isinstance(op, (UpdateFillet, UpdateChamfer)):
+            kind, parameter, modifier_value = ("fillet", "radius", op.radius) if isinstance(op, UpdateFillet) else ("chamfer", "width", op.width)
+            if feature.kind != kind or is_suppressed:
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, f"Choose an active {kind}.")
+            path = f"/features/{op.feature_id}/parameters/{parameter}"
+            if any(key.startswith(f"/features/{op.feature_id}") for key in modified_targets):
+                raise CadenzaError(ErrorCode.BAD_MESSAGE, "Conflicting edge modifier updates")
+            modified_targets.add(f"/features/{op.feature_id}")
+            patches.append(PatchOp(op="replace", ledger_id=request.ledger_id, path=path, value=modifier_value))
+
+        elif isinstance(op, UpdateGear):
             reason = gear_reason(feature.model_dump(mode="json"), ledger.model_dump(mode="json"))
             if reason or is_suppressed:
                 raise CadenzaError(ErrorCode.BAD_MESSAGE, reason or "Restore the gear before editing it.")
@@ -139,7 +220,7 @@ def compile_source_command(ledger, request: DesignCommand) -> list[PatchOp]:
             value["parameters"] = {key: getattr(op, key) for key in GearSettings.model_fields}
             patches.append(PatchOp(op="replace", ledger_id=request.ledger_id, path=path, value=value))
 
-        elif isinstance(op, UpdateRevolve):
+        elif isinstance(op, (UpdateRevolve, PrepareRevolveEdges, UpdateRevolveCorners)):
             reason = revolve_reason(feature.model_dump(mode="json"))
             if reason or is_suppressed:
                 raise CadenzaError(ErrorCode.BAD_MESSAGE, reason or "Restore the feature before editing it.")
@@ -150,7 +231,21 @@ def compile_source_command(ledger, request: DesignCommand) -> list[PatchOp]:
                 raise CadenzaError(ErrorCode.BAD_MESSAGE, "Edit the driving parameters for this bound revolve.")
             modified_targets.add(path)
             value = feature.model_dump(mode="json")
-            value["parameters"].update(vertices=op.vertices, angle=op.angle)
+            ids = value["parameters"].get("corner_ids")
+            if isinstance(op, PrepareRevolveEdges):
+                reason = revolve_edges_reason(value)
+                if reason or ids is not None or ledger.assembly is not None or len(request.operations) != 1 or [f.id for f in ledger.features if not f.suppressed] != [feature.id]:
+                    raise CadenzaError(ErrorCode.BAD_MESSAGE, reason or "Enable edge finishing on one unprepared revolve source at a time.")
+                value["parameters"]["corner_ids"] = [f"corner_{uuid4().hex}" for _ in value["parameters"]["vertices"]]
+            elif isinstance(op, UpdateRevolveCorners):
+                if ids is None or any(c.id is not None and c.id not in ids for c in op.corners):
+                    raise CadenzaError(ErrorCode.BAD_MESSAGE, "Use existing corner identities from this prepared revolve.")
+                value["parameters"].update(vertices=[c.position for c in op.corners], angle=op.angle,
+                    corner_ids=[c.id or f"corner_{uuid4().hex}" for c in op.corners])
+            else:
+                if ids is not None:
+                    raise CadenzaError(ErrorCode.BAD_MESSAGE, "Use the identified corner editor for this prepared revolve.")
+                value["parameters"].update(vertices=op.vertices, angle=op.angle)
             patches.append(PatchOp(op="replace", ledger_id=request.ledger_id, path=path, value=value))
 
         elif isinstance(op, (UpdateLinearPattern, UpdateCircularPattern)):

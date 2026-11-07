@@ -70,13 +70,75 @@ def changes_between(before: dict[str, Ledger], after: dict[str, Ledger]) -> list
 
 
 async def verify_edit(before: dict[str, Ledger], after: dict[str, Ledger], prompt: str, *, verification_scope=None,
-                      prompt_scope: Literal["source", "assembly"] = "source", warnings: list[str] | None = None) -> list[str]:
+                      prompt_scope: Literal["source", "assembly"] = "source", warnings: list[str] | None = None,
+                      recipe_source_id: str | None = None, recipe_source_ids: list[str] | None = None) -> list[str]:
+    if recipe_source_id is not None and (recipe_source_id in before or recipe_source_id not in after
+            or verification_scope != (recipe_source_id, None)):
+        raise CadenzaError(ErrorCode.BAD_MESSAGE, "Recipe verification requires a new independent source.")
+    recipes = {recipe_source_id} if recipe_source_id is not None else set()
+    if recipe_source_ids is not None:
+        recipes = set(recipe_source_ids)
+        expected = {lid for lid, ledger in after.items() if lid not in before and ledger.assembly is None}
+        if recipe_source_id is not None or verification_scope is not None or not recipes or len(recipes) != len(recipe_source_ids) or recipes != expected:
+            raise CadenzaError(ErrorCode.BAD_MESSAGE, "Multipart verification must cover exactly every new source part.")
     checks = ["The complete design built successfully."]
     added_holes = []
+    recipe_bores = {lid: 0 for lid in recipes}
+    for source_id in sorted(recipes):
+        topology = await inspect(after[source_id], {"query_type": "source_solid"}, after)
+        if topology.get("valid") is not True or topology.get("solid_count") != 1:
+            raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER, "A new part recipe must produce one connected valid solid.")
+        checks.append("New part is one connected valid solid." if recipe_source_ids is None else
+            f"{after[source_id].metadata.name}: one connected valid solid.")
     for lid, ledger in after.items():
         old = {f.id: f for f in before[lid].features} if lid in before else {}
         live = [f for f in ledger.features if not f.suppressed]
         if lid not in before or before[lid].features != ledger.features:
+            for f in live:
+                old_feature = old.get(f.id)
+                if f.kind == "revolve" and f.parameters.corner_ids is not None and old_feature is not None and old_feature.kind == "revolve" and old_feature.parameters.corner_ids is None:
+                    previous, prepared = old_feature.model_dump(mode="json"), f.model_dump(mode="json")
+                    prepared["parameters"].pop("corner_ids")
+                    if previous != prepared:
+                        raise CadenzaError(ErrorCode.BAD_MESSAGE, "Corner preparation must preserve the source definition.")
+                    effects = await inspect(ledger, {"query_type": "revolve_preparation"}, after)
+                    if effects.get("geometry_unchanged") is not True:
+                        raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER, effects.get("error", "Corner preparation could not verify unchanged geometry."))
+                    checks.append("Persistent corners enabled; the source geometry is unchanged.")
+            if any(f.kind == "hollow" for f in live):
+                effects = await inspect(ledger, {"query_type": "hollow_effects"}, after)
+                if effects.get("error") or effects.get("outside_unchanged") is not True or not effects.get("verified_surfaces"):
+                    raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER, effects.get("error", "Hollow walls and opening could not be verified."))
+                if effects.get("edge_finishes"):
+                    checks.append("Hollow edge finishes: local material removal and retained finite surfaces verified. Wall/floor and bore dimensions below are nominal before local finishing; unchanged outside size does not prove attachment contact.")
+                    for finish in effects["finish_evidence"]:
+                        if finish.get("verified_sides") == 4:
+                            size_label = "round radius" if finish['operation'] == "fillet" else "chamfer distance"
+                            checks.append(f"{finish['edge']}: {size_label} {finish['size_mm']:g} mm; all four sides and corners verified, remaining top land {finish['top_land_mm']:g} mm, axial wall span {finish['axial_wall_span_mm']:g} mm.")
+                        else:
+                            checks.append(f"{finish['edge']}: {finish['operation']} {finish['size_mm']:g} mm; remaining radial clearance/land {finish['radial_land_mm']:g} mm, cylindrical span {finish['cylindrical_span_mm']:g} mm.")
+                if effects.get("post_bores"):
+                    checks.append(f"Hollow part: {effects['floor_holes']} floor holes, {effects['floor_bosses']} mounting posts and {effects['post_bores']} closed-bottom post bores verified; outside size preserved.")
+                    for bore in effects["bore_evidence"]:
+                        checks.append(f"Post bore: depth {bore['depth_mm']:g} mm, radial wall {bore['radial_wall_mm']:g} mm, material above floor {bore['post_web_mm']:g} mm; enclosure floor remains {bore['floor_mm']:g} mm.")
+                elif effects.get("floor_bosses"):
+                    checks.append(f"Hollow part: walls and outside size preserved; {effects['floor_holes']} floor holes and {effects['floor_bosses']} solid mounting posts verified. Minimum headroom {effects['minimum_headroom_mm']:g} mm.")
+                elif effects.get("floor_holes"):
+                    checks.append(f"Hollow part: walls and outside size preserved; {effects['floor_holes']} through-floor holes verified in the {effects['thickness_mm']:g} mm floor.")
+                else:
+                    checks.append(f"Hollow part: inward walls and closed floor {effects['thickness_mm']:g} mm; selected opening and unchanged outside dimensions verified.")
+            if any((f.kind == "fillet" or f.kind == "chamfer") and f.parameters.edge.version == 4 for f in live):
+                effects = await inspect(ledger, {"query_type": "revolve_edge_effects"}, after)
+                if effects.get("error") or "verified_segments" not in effects:
+                    raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER, effects.get("error", "Turned surfaces could not be verified."))
+                checks.append(f"Turned edges: {effects['finished_corners']} finishes and {effects['verified_segments']} retained shoulders/cylindrical spans verified, including expected material removal or addition.")
+            if any((f.kind == "fillet" or f.kind == "chamfer") and f.parameters.edge.version not in (4,6,7) for f in live):
+                checks.append("Single-edge finishing: input references, one native contour, analytic material removal and surviving blend surfaces verified. Finished bores retain their throat and opposite opening/floor.")
+            if any((f.kind == "fillet" or f.kind == "chamfer") and f.parameters.edge.version == 3 for f in live):
+                effects = await inspect(ledger, {"query_type": "profile_edge_effects"}, after)
+                if effects.get("error") or "verified_openings" not in effects:
+                    raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER, effects.get("error", "Profile openings could not be verified."))
+                checks.append(f"Profile openings: {effects['verified_openings']} verified; {effects['untouched_openings']} full-length and {effects['finished_openings']} with finished rims and preserved nominal throats.")
             from cadenza_contracts.gear_authoring import gear_reason
             source = ledger.model_dump(mode="json")
             gears = [f.id for f in live if f.kind == "gear" and gear_reason(f.model_dump(mode="json"), source) is None]
@@ -87,7 +149,7 @@ async def verify_edit(before: dict[str, Ledger], after: dict[str, Ledger], promp
                 checks.append("Gear tooth count, radial surfaces, width and material effect verified; existing bores checked against the changed stock.")
                 if warnings is not None:
                     warnings.extend(effects.get("warnings", []))
-        if verification_scope is not None and verification_scope[0] == lid and (lid not in before or before[lid].features != ledger.features):
+        if (lid in recipes or (verification_scope is not None and verification_scope[0] == lid)) and (lid not in before or before[lid].features != ledger.features):
             from cadenza_contracts.revolve import revolve_reason
             revolves = [f.id for f in live if f.kind == "revolve" and revolve_reason(f.model_dump(mode="json")) is None]
             if revolves:
@@ -128,7 +190,14 @@ async def verify_edit(before: dict[str, Ledger], after: dict[str, Ledger], promp
                 for effect in effects["patterns"]:
                     pattern = next(f for f in source["features"] if f["id"] == effect["feature_id"])
                     seed = next(f for f in source["features"] if f["id"] == pattern["parameters"]["target_feature"])
+                    verified_bores = effect.get("measured_verified_bores", effect["measured_complete_bores"])
+                    if pattern_ledger.project_id in recipes and seed["kind"] == "hole":
+                        if verified_bores != pattern["parameters"]["count"]:
+                            raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER, "Pattern bore count could not be verified.")
+                        recipe_bores[pattern_ledger.project_id] += verified_bores - 1
                     detail = f"; {effect['measured_complete_bores']} complete bores measured" if effect["measured_complete_bores"] is not None else ""
+                    if effect.get("measured_finished_bores"):
+                        detail += f"; {effect['measured_finished_bores']} finished openings with verified nominal throats"
                     checks.append(f"{pattern_ledger.metadata.name} / {pattern['name'] or pattern['id']}, seed {seed['name'] or seed['id']}: "
                         f"{effect['requested_total']} total instances; every added copy has material effect{detail}.")
         # In a single profile/additive-extrusion part, each enclosed circular
@@ -154,18 +223,28 @@ async def verify_edit(before: dict[str, Ledger], after: dict[str, Ledger], promp
                     f"Hole {feature.name or feature.id} does not produce a distinct supported bore. "
                     "Check its placement, overlap and dimensions.")
             checks.append(f"Distinct bore verified: {feature.name or feature.id}.")
+            if lid in recipes:
+                recipe_bores[lid] += 1
     # Only explicit supported wording is machine-checked. The report below
     # never claims complete interpretation of arbitrary prose or drawings.
     source_prompt = prompt if prompt_scope == "source" else ""
     count = re.search(r"\badd\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:(?:mounting|through|new)\s+)*holes?\b", source_prompt, re.I)
+    if recipe_source_id is not None:
+        checks.append(f"New part: {recipe_bores[recipe_source_id]} total bores verified, including pattern copies.")
+        # Only a complete, unqualified count instruction denotes the entire new source.
+        # Qualified groups are reported by their native pattern checks above.
+        count = re.fullmatch(r"\s*add\s+(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+holes?(?:\s+total)?[.!]?\s*", source_prompt, re.I)
+        if source_prompt and not count:
+            checks.append("Feature geometry and pattern counts checked; correspondence to every prompt detail still needs review.")
     if count:
         words: dict[str, int] = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
                                  "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
         token = count[1].lower()
         expected = int(token) if token.isdigit() else words[token]
-        if len(added_holes) != expected:
+        actual_count = recipe_bores[recipe_source_id] if recipe_source_id is not None else len(added_holes)
+        if actual_count != expected:
             raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER,
-                f"Requested {expected} added holes; candidate has {len(added_holes)} supported new holes.")
+                f"Requested {expected} added holes; candidate has {actual_count} supported new holes.")
         checks.append(f"Requested added-hole count verified: {expected}.")
     dimension = re.fullmatch(r"\s*(?:make (?:this(?: plate)?|the plate|it) ([0-9]+(?:\.[0-9]+)?)\s*mm thick|set (?:the )?(height|thickness|width|length) to ([0-9]+(?:\.[0-9]+)?)\s*mm)[.!]?\s*", source_prompt, re.I)
     if dimension and not (verification_scope is not None and verification_scope[0] not in before):
@@ -226,6 +305,8 @@ async def verify_edit(before: dict[str, Ledger], after: dict[str, Ledger], promp
             raise CadenzaError(ErrorCode.GEOMETRY_INVALID_PARAMETER,
                 "This dimension request also changed unrelated design data. Please propose only the requested dimension.")
         checks.append(f"Requested {parameter} verified in the feature definition: {expected_value} mm.")
+    if recipe_source_ids is not None:
+        checks.extend(f"{after[lid].metadata.name}: {recipe_bores[lid]} total bores verified, including pattern copies." for lid in sorted(recipes))
     if prompt:
         checks.append("Review the actual changes and assumptions; other language or drawing requirements are not independently verified.")
     return checks
@@ -234,7 +315,7 @@ async def verify_edit(before: dict[str, Ledger], after: dict[str, Ledger], promp
 async def publish_preview(session, ledgers, outcome, message_id, emit, *, summary="", patch=None, prompt="", assumptions=None,
                           draft_id=None, draft_revision=None, verification_scope=None, display_ledger_id=None,
                           prompt_scope: Literal["source", "assembly"] = "source", context_path=None,
-                          independence=None, extra_checks=None):
+                          independence=None, extra_checks=None, recipe_source_id=None, recipe_source_ids=None):
     if not outcome.ok or outcome.stub:
         raise CadenzaError(ErrorCode.GEOMETRY_KERNEL_FAILURE, "A real successful geometry build is required for preview.")
     base = session.snapshot()
@@ -242,7 +323,8 @@ async def publish_preview(session, ledgers, outcome, message_id, emit, *, summar
     if not changes:
         raise CadenzaError(ErrorCode.PATCH_INVALID, "The candidate contains no changes.")
     warnings = list(outcome.warnings or [])
-    checks = await verify_edit(base, ledgers, prompt, verification_scope=verification_scope, prompt_scope=prompt_scope, warnings=warnings)
+    checks = await verify_edit(base, ledgers, prompt, verification_scope=verification_scope, prompt_scope=prompt_scope,
+                               warnings=warnings, recipe_source_id=recipe_source_id, recipe_source_ids=recipe_source_ids)
     checks.extend(extra_checks or [])
     from cadenza_contracts.messages import AttachmentContact
     from cadenza_backend.assembly_commands import source_uses
@@ -332,6 +414,8 @@ async def publish_preview(session, ledgers, outcome, message_id, emit, *, summar
         source_step_url=f"{url}/source.step" if display_outcome and display_outcome.step else None,
         source_empty=display_outcome.empty if display_outcome else False,
         context_component_path=context_path, source_to_project=matrix, context_warning=context_warning)
+    if recipe_source_ids is not None and session.snapshot() != base:
+        raise CadenzaError(ErrorCode.REVISION_CONFLICT, "The project changed during multipart verification.")
     session.preview = PendingPreview(preview_id, base, ledgers, outcome, message, patch or [], display_outcome=display_outcome)
     from cadenza_backend.diagnostics import event, snapshot
     event("preview.published", preview_id=preview_id, originating_message_id=message_id,

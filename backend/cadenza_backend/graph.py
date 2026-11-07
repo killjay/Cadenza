@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from cadenza_backend import geometry_bridge
 from cadenza_backend.design import accept_design, stage_operations
 from cadenza_backend.edit_preview import publish_preview
+from cadenza_backend.edge_modifiers import verify_general_modifier_preservation
 from cadenza_backend.geometry_jobs import build_design, probe
 from cadenza_backend.agents import engineer
 from cadenza_backend.agents.coordinator import AgentKind, route
@@ -317,6 +318,7 @@ async def build_node(state: AgentState) -> dict:
     await emit_status(state, AgentPhase.PATCHING, f"Applying {len(state['ops'])} change(s).")
     
     candidates, all_ledgers = stage_operations(session, state["ops"])
+    verify_general_modifier_preservation(session.snapshot(), all_ledgers)
     if len(state["targets"]) == 1:
         target = state["targets"][0]
         ref = target.surface_reference

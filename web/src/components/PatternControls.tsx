@@ -13,6 +13,8 @@ export function PatternControls({ ledger, feature }: { ledger: Ledger; feature?:
   if (ledger.assembly || !state.patternCapabilities) return null;
   const seed = ledger.features.find(f => f.id === seedId);
   const reason = feature ? patternReason(feature, ledger) : null;
+  const hasFinishes = feature && ledger.features.some(f => (f.kind === "fillet" || f.kind === "chamfer")
+    && !f.suppressed && f.parameters.edge.version === 2 && f.parameters.edge.faces.some(a => "pattern_feature_id" in a && a.pattern_feature_id === feature.id));
   const disabled = state.busy || !!state.draft || state.draftStarting || !!state.preview
     || state.connection !== "open" || state.model?.source === "local";
   const field = (name: string, label: string, initial?: number, integer = false) => <label className="block">{label}
@@ -23,6 +25,7 @@ export function PatternControls({ ledger, feature }: { ledger: Ledger; feature?:
   return <details className="my-2 text-11">
     <summary className="cursor-pointer text-accent">{feature ? "Edit pattern" : "Add pattern"}</summary>
     <p className="my-1 text-10 text-ink-4">{sourceNotice} Count includes the seed. Copies follow changes to their seed.</p>
+    {hasFinishes && <p className="my-1 text-ink-3">Finishes follow hole numbers; changing count can move them. Removing a finished hole requires suppressing or removing its finish first.</p>}
     {reason ? <p className="text-ink-3">{reason}</p> : <>
       {feature && <button disabled={disabled || !state.featurePromptAvailable || !state.agentsAvailable}
         className="text-accent disabled:opacity-40" onClick={() => state.startFeaturePrompt(ledger.project_id, feature.id)}>Edit with AI</button>}

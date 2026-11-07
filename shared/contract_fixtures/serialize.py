@@ -224,6 +224,231 @@ fixtures["client"].extend([
 fixtures["server"].extend([
     GearCapabilitiesResponse(message_id="gear_cap", session_id="session_fixture").model_dump(mode="json"),
     PartCapabilitiesV2Response(message_id="part_v2", session_id="session_fixture").model_dump(mode="json")])
+from cadenza_contracts.part_commands import PartCapabilitiesV3Response
+recipe_steps = [dict(op="create_step", local_id="local_stock", feature=dict(op="add_feature", kind="cylinder", name="Stock", operation="add", placement={}, parameters=dict(diameter=80, height=8))),
+    dict(op="create_step", local_id="local_hole", feature=dict(op="add_feature", kind="hole", name="Hole", operation="subtract", placement=dict(origin=[30,0,8]), parameters=dict(diameter=6, through=True))),
+    dict(op="create_step", local_id="local_circle", feature=dict(op="add_circular_pattern", name="Mounting holes", target_local_id="local_hole", count=6, center_xy=[0,0]))]
+fixtures["client"].extend([
+    dict(type="design.part.capabilities", message_id="part_v3", version=3),
+    dict(type="design.part.create", message_id="recipe_create", base_revision=0, name="Flange", creation_version=3, operations=recipe_steps),
+    dict(type="design.part.prompt", message_id="recipe_prompt", base_revision=0, name="Flange", creation_version=3, prompt="Create the specified flange", images=[])])
+fixtures["server"].append(PartCapabilitiesV3Response(message_id="part_v3", session_id="session_fixture").model_dump(mode="json"))
+from cadenza_contracts.edge_modifiers import EdgeCapabilitiesResponse, EdgeCandidatesResponse
+edge_reference = dict(version=1, input_after_feature_id="feat_body", curve="circle", faces=[
+    dict(feature_id="feat_body", feature_kind="cylinder", operation="add", role="lateral_face"),
+    dict(feature_id="feat_body", feature_kind="cylinder", operation="add", role="top_face")])
+fixtures["client"].extend([
+    dict(type="design.edge.capabilities", message_id="edge_cap"),
+    dict(type="design.edge.candidates", message_id="edge_pick", ledger_id="prj_face", base_revision=0),
+    dict(type="design.command", message_id="edge_add", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="add_fillet",name="Top rim",radius=1,edge=edge_reference)]),
+    dict(type="design.command", message_id="edge_update", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="update_fillet",feature_id="feat_round",radius=2)]),
+    dict(type="design.prompt", message_id="edge_prompt", ledger_id="prj_face", base_revision=0, scope="source", prompt="Round to 1 mm", edge=edge_reference)])
+fixtures["server"].extend([
+    EdgeCapabilitiesResponse(message_id="edge_cap",session_id="session_fixture").model_dump(mode="json"),
+    EdgeCandidatesResponse.model_validate(dict(message_id="edge_pick",session_id="session_fixture",ledger_id="prj_face",base_revision=0,
+        candidates=[dict(id="edge_0",label="Top rim",reference=edge_reference,points=[[1,0,20],[0,1,20],[1,0,20]])])).model_dump(mode="json")])
+from cadenza_contracts.edge_modifiers import ChamferCapabilitiesResponse
+fixtures["client"].extend([
+    dict(type="design.chamfer.capabilities", message_id="chamfer_cap"),
+    dict(type="design.command", message_id="chamfer_add", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="add_chamfer", name="Bevel", width=1, edge=edge_reference)]),
+    dict(type="design.command", message_id="chamfer_update", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="update_chamfer", feature_id="feat_bevel", width=2)]),
+    dict(type="design.prompt", message_id="chamfer_prompt", ledger_id="prj_face", base_revision=0,
+        scope="source", prompt="Chamfer 1 mm on each face", edge=edge_reference, edge_operation="chamfer")])
+fixtures["server"].append(ChamferCapabilitiesResponse(message_id="chamfer_cap", session_id="session_fixture").model_dump(mode="json"))
+pattern_edge = dict(version=2, input_after_feature_id="feat_pattern", curve="circle", faces=[
+    dict(feature_id="feat_seed", feature_kind="hole", operation="subtract", role="bore",
+        pattern_feature_id="feat_pattern", pattern_kind="circular_pattern", occurrence_index=2),
+    dict(feature_id="feat_stock", feature_kind="cylinder", operation="add", role="top_face")])
+fixtures["client"].extend([
+    dict(type="design.edge.capabilities", message_id="edge_v2", version=2),
+    dict(type="design.edge.candidates", message_id="pattern_pick", ledger_id="prj_face", base_revision=0, reference_version=2),
+    dict(type="design.command", message_id="pattern_finish", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="add_chamfer", name="Hole 3 opening", width=1, edge=pattern_edge)]),
+    dict(type="design.prompt", message_id="pattern_prompt", ledger_id="prj_face", base_revision=0,
+        scope="source", prompt="Round this opening 1 mm", edge=pattern_edge)])
+fixtures["server"].extend([
+    EdgeCapabilitiesResponse(message_id="edge_v2", session_id="session_fixture", version=2).model_dump(mode="json"),
+    EdgeCandidatesResponse.model_validate(dict(message_id="pattern_pick", session_id="session_fixture", ledger_id="prj_face", base_revision=0,
+        reference_version=2, candidates=[dict(id="edge_3", label="Mounting holes / Hole 3 of 6 / Upper opening", reference=pattern_edge,
+            points=[[1,0,12],[0,1,12],[1,0,12]])])).model_dump(mode="json")])
+profile_edge = dict(version=3, input_after_feature_id="feat_extrusion", curve="circle", faces=[
+    dict(feature_id="feat_extrusion", feature_kind="extrude", operation="add", profile_id="feat_profile", entity_id="ent_bore", role="bore"),
+    dict(feature_id="feat_extrusion", feature_kind="extrude", operation="add", profile_id="feat_profile", entity_id=None, role="top_face")])
+fixtures["client"].extend([
+    dict(type="design.edge.capabilities", message_id="edge_v3", version=3),
+    dict(type="design.edge.candidates", message_id="profile_pick", ledger_id="prj_face", base_revision=0, reference_version=3),
+    dict(type="design.command", message_id="profile_finish", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="add_chamfer", name="Opening edge", width=1, edge=profile_edge)]),
+    dict(type="design.prompt", message_id="profile_prompt", ledger_id="prj_face", base_revision=0,
+        scope="source", prompt="Round this opening 1 mm", edge=profile_edge)])
+fixtures["server"].extend([
+    EdgeCapabilitiesResponse(message_id="edge_v3", session_id="session_fixture", version=3).model_dump(mode="json"),
+    EdgeCandidatesResponse.model_validate(dict(message_id="profile_pick", session_id="session_fixture", ledger_id="prj_face", base_revision=0,
+        reference_version=3, candidates=[dict(id="edge_profile", label="Plate / Opening 1 / Upper opening", reference=profile_edge,
+            points=[[1,0,12],[0,1,12],[1,0,12]])])).model_dump(mode="json")])
+revolve_edge = dict(version=4, input_after_feature_id="feat_turn", curve="circle", corner_id="corner_b", corner_class="convex", faces=[
+    dict(feature_id="feat_turn", feature_kind="revolve", operation="add", role="annular_face", segment=["corner_a", "corner_b"]),
+    dict(feature_id="feat_turn", feature_kind="revolve", operation="add", role="lateral_face", segment=["corner_b", "corner_c"])])
+fixtures["client"].extend([
+    dict(type="design.capabilities", message_id="revolve_v3", version=3),
+    dict(type="design.edge.capabilities", message_id="edge_v4", version=4),
+    dict(type="design.command", message_id="prepare_revolve", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="prepare_revolve_edges",feature_id="feat_turn")]),
+    dict(type="design.command", message_id="update_corners", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="update_revolve_corners",feature_id="feat_turn",angle=360,corners=[
+            dict(id="corner_a",position=[0,0]),dict(id="corner_b",position=[10,0]),
+            dict(id="corner_c",position=[10,20]),dict(id=None,position=[0,20])])]),
+    dict(type="design.command", message_id="revolve_finish", ledger_id="prj_face", base_revision=0,
+        operations=[dict(op="add_fillet",name="Rim",radius=1,edge=revolve_edge)]),
+    dict(type="design.prompt",message_id="revolve_edge_prompt",ledger_id="prj_face",base_revision=0,scope="source",
+        prompt="Round this rim 1 mm",edge=revolve_edge)])
+fixtures["server"].extend([
+    CapabilitiesResponse(message_id="revolve_v3",session_id="session_fixture",version=3,features=feature_capabilities(),revolve=RevolveCapability()).model_dump(mode="json"),
+    EdgeCapabilitiesResponse(message_id="edge_v4",session_id="session_fixture",version=4).model_dump(mode="json"),
+    EdgeCandidatesResponse.model_validate(dict(message_id="turn_pick",session_id="session_fixture",ledger_id="prj_face",base_revision=0,
+        reference_version=4,candidates=[dict(id="edge_turn",label="Turned part / Outer rim",reference=revolve_edge,
+            points=[[10,0,0],[0,0,10],[10,0,0]])])).model_dump(mode="json")])
+from cadenza_contracts.hollowing import HollowCapabilitiesResponse
+hollow_opening = dict(version=1, input_after_feature_id="feat_stock",
+    face=dict(feature_id="feat_stock", feature_kind="box", operation="add", role="top_face"))
+fixtures["client"].extend([
+    dict(type="design.hollow.capabilities", message_id="hollow_cap"),
+    dict(type="design.command",message_id="hollow_add",base_revision=0,ledger_id=plate.project_id,
+         operations=[dict(op="add_hollow",name="Hollow part",thickness=2,opening=hollow_opening)]),
+    dict(type="design.command",message_id="hollow_update",base_revision=1,ledger_id=plate.project_id,
+         operations=[dict(op="update_hollow",feature_id="feat_hollow",thickness=4)]),
+    dict(type="design.prompt",message_id="hollow_prompt",base_revision=0,ledger_id=plate.project_id,
+         scope="source",prompt="Use 2 mm walls",hollow_opening=hollow_opening)])
+fixtures["server"].append(HollowCapabilitiesResponse(message_id="hollow_cap",session_id="test").model_dump(mode="json"))
+hollow_fixture=Ledger.model_validate(dict(features=[
+    dict(id="feat_stock",kind="box",parameters=dict(length=80,width=50,height=30)),
+    dict(id="feat_hollow",kind="hollow",parameters=dict(thickness=2,opening=hollow_opening))]))
+fixtures["server"].append(dict(type="ledger.updated",message_id="hollow_ledger",revision=0,store={hollow_fixture.project_id:hollow_fixture.model_dump(mode="json")}))
+from cadenza_contracts.hollowing import HollowHoleCapabilitiesResponse
+fixtures["client"].extend([
+    dict(type="design.hollow_hole.capabilities",message_id="floor_cap"),
+    dict(type="design.command",message_id="floor_add",base_revision=0,ledger_id=plate.project_id,
+        operations=[dict(op="add_hollow_floor_hole",name="Floor hole",hollow_feature_id="feat_hollow",diameter=4,center_uv=[0,0])]),
+    dict(type="design.command",message_id="floor_update",base_revision=0,ledger_id=plate.project_id,
+        operations=[dict(op="update_hollow_floor_hole",feature_id="feat_floor",diameter=6,center_uv=[5,-4])]),
+    dict(type="design.prompt",message_id="floor_prompt",base_revision=0,ledger_id=plate.project_id,scope="source",
+        prompt="Add a centred 4 mm floor hole",hollow_floor_target=dict(hollow_feature_id="feat_hollow"))])
+fixtures["server"].append(HollowHoleCapabilitiesResponse(message_id="floor_cap",session_id="test").model_dump(mode="json"))
+floor_raw=hollow_fixture.model_dump(mode="json")
+floor_raw["features"].append(dict(id="feat_floor",kind="hollow_floor_hole",parameters=dict(hollow_feature_id="feat_hollow",diameter=4,center_uv=[0,0])))
+floor_fixture=Ledger.model_validate(floor_raw)
+fixtures["server"].append(dict(type="ledger.updated",message_id="floor_ledger",revision=0,store={floor_fixture.project_id:floor_fixture.model_dump(mode="json")}))
+from cadenza_contracts.hollowing import HollowBossCapabilitiesResponse
+fixtures["client"].extend([
+    dict(type="design.hollow_boss.capabilities",message_id="boss_cap"),
+    dict(type="design.command",message_id="boss_add",base_revision=0,ledger_id=plate.project_id,
+        operations=[dict(op="add_hollow_floor_boss",name="Mounting post",hollow_feature_id="feat_hollow",height=10,diameter=4,center_uv=[0,0])]),
+    dict(type="design.command",message_id="boss_update",base_revision=0,ledger_id=plate.project_id,
+        operations=[dict(op="update_hollow_floor_boss",feature_id="feat_floor",height=12,diameter=6,center_uv=[5,-4])]),
+    dict(type="design.prompt",message_id="boss_prompt",base_revision=0,ledger_id=plate.project_id,scope="source",
+        prompt="Add a centred 4 mm diameter, 10 mm high mounting post",hollow_boss_target=dict(hollow_feature_id="feat_hollow"))])
+fixtures["server"].append(HollowBossCapabilitiesResponse(message_id="boss_cap",session_id="test").model_dump(mode="json"))
+boss_raw=hollow_fixture.model_dump(mode="json")
+boss_raw["features"].append(dict(id="feat_floor",kind="hollow_floor_boss",parameters=dict(hollow_feature_id="feat_hollow",height=10,diameter=4,center_uv=[0,0])))
+boss_fixture=Ledger.model_validate(boss_raw)
+fixtures["server"].append(dict(type="ledger.updated",message_id="boss_ledger",revision=0,store={boss_fixture.project_id:boss_fixture.model_dump(mode="json")}))
+from cadenza_contracts.hollowing import PostBoreCapabilitiesResponse
+fixtures["client"].extend([
+    dict(type="design.post_bore.capabilities",message_id="bore_cap"),
+    dict(type="design.command",message_id="bore_add",base_revision=0,ledger_id=plate.project_id,
+        operations=[dict(op="add_hollow_post_bore",name="Post bore",post_feature_id="feat_floor",diameter=2,mode="blind",depth=6)]),
+    dict(type="design.command",message_id="bore_edit",base_revision=0,ledger_id=plate.project_id,
+        operations=[dict(op="update_hollow_post_bore",feature_id="feat_bore",diameter=2,mode="to_floor",depth=None)]),
+    dict(type="design.prompt",message_id="bore_prompt",base_revision=0,ledger_id=plate.project_id,scope="source",
+        prompt="Add a centred 2 mm bore, blind depth 6 mm",post_bore_target=dict(post_feature_id="feat_floor"))])
+fixtures["server"].append(PostBoreCapabilitiesResponse(message_id="bore_cap",session_id="test").model_dump(mode="json"))
+bore_raw=boss_fixture.model_dump(mode="json")
+bore_raw["features"].append(dict(id="feat_bore",kind="hollow_post_bore",parameters=dict(post_feature_id="feat_floor",diameter=2,mode="blind",depth=6)))
+bore_fixture=Ledger.model_validate(bore_raw)
+fixtures["server"].append(dict(type="ledger.updated",message_id="bore_ledger",revision=0,store={bore_fixture.project_id:bore_fixture.model_dump(mode="json")}))
+from cadenza_contracts.edge_reference import HollowEdgeReference
+hollow_edge=HollowEdgeReference.model_validate(dict(version=5,input_after_feature_id="feat_bore",hollow_feature_id="feat_hollow",faces=[
+    dict(feature_id="feat_bore",feature_kind="hollow_post_bore",operation="subtract",role="bore_side"),
+    dict(feature_id="feat_floor",feature_kind="hollow_floor_boss",operation="add",role="post_top")])).model_dump(mode="json")
+fixtures["client"].extend([
+    dict(type="design.edge.capabilities",message_id="hollow_edges",version=5),
+    dict(type="design.edge.candidates",message_id="hollow_candidates",ledger_id=plate.project_id,base_revision=0,reference_version=5),
+    dict(type="design.command",message_id="hollow_finish",ledger_id=plate.project_id,base_revision=0,
+        operations=[dict(op="add_chamfer",name="Bore entrance",width=.2,edge=hollow_edge)])])
+fixtures["server"].append(EdgeCapabilitiesResponse(message_id="hollow_edges",session_id="test",version=5).model_dump(mode="json"))
+finished_raw=bore_fixture.model_dump(mode="json")
+finished_raw["features"].append(dict(id="feat_finish",kind="chamfer",parameters=dict(width=.2,edge=hollow_edge)))
+finished_fixture=Ledger.model_validate(finished_raw)
+fixtures["server"].append(dict(type="ledger.updated",message_id="finished_ledger",revision=0,store={finished_fixture.project_id:finished_fixture.model_dump(mode="json")}))
+rim_edge=dict(version=6,input_after_feature_id="feat_bore",stock_feature_id="feat_stock",hollow_feature_id="feat_hollow",
+    opening_role="top_face",perimeter="outer",curve="rectangular_loop")
+fixtures["client"].extend([
+    dict(type="design.edge.capabilities",message_id="rim_edges",version=6),
+    dict(type="design.command",message_id="rim_finish",ledger_id=plate.project_id,base_revision=0,
+        operations=[dict(op="add_chamfer",name="Outer rim",width=.2,edge=rim_edge)])])
+fixtures["server"].append(EdgeCapabilitiesResponse(message_id="rim_edges",session_id="test",version=6).model_dump(mode="json"))
+fixtures["server"].append(EdgeCandidatesResponse.model_validate(dict(message_id="rim_pick",session_id="test",ledger_id=plate.project_id,base_revision=0,
+    reference_version=6,candidates=[dict(id="rim_outer",label="Outer opening rim (4 sides)",reference=rim_edge,
+        points=[[-40,-25,30],[40,-25,30],[40,25,30],[-40,25,30],[-40,-25,30]])])).model_dump(mode="json"))
+rim_raw=bore_fixture.model_dump(mode="json")
+rim_raw["features"].append(dict(id="feat_rim",kind="chamfer",parameters=dict(width=.2,edge=rim_edge)))
+rim_fixture=Ledger.model_validate(rim_raw)
+fixtures["server"].append(dict(type="ledger.updated",message_id="rim_ledger",revision=0,store={rim_fixture.project_id:rim_fixture.model_dump(mode="json")}))
+rounded_edge = dict(rim_edge, version=7)
+fixtures["client"].extend([
+    dict(type="design.edge.capabilities",message_id="rounded_rims",version=7),
+    dict(type="design.command",message_id="round_rim",ledger_id=plate.project_id,base_revision=0,
+        operations=[dict(op="add_fillet",name="Outer rim",radius=.2,edge=rounded_edge)])])
+fixtures["server"].append(EdgeCapabilitiesResponse(message_id="rounded_rims",session_id="test",version=7).model_dump(mode="json"))
+fixtures["server"].append(EdgeCandidatesResponse.model_validate(dict(message_id="rounded_pick",session_id="test",ledger_id=plate.project_id,base_revision=0,
+    reference_version=7,candidates=[dict(id="rim_outer",label="Outer opening rim (4 sides)",reference=rounded_edge,
+        points=[[-40,-25,30],[40,-25,30],[40,25,30],[-40,25,30],[-40,-25,30]])])).model_dump(mode="json"))
+rounded_raw=bore_fixture.model_dump(mode="json")
+rounded_raw["features"].append(dict(id="feat_round_rim",kind="fillet",parameters=dict(radius=.2,edge=rounded_edge)))
+rounded_fixture=Ledger.model_validate(rounded_raw)
+fixtures["server"].append(dict(type="ledger.updated",message_id="rounded_ledger",revision=0,store={rounded_fixture.project_id:rounded_fixture.model_dump(mode="json")}))
+from cadenza_contracts.multipart_commands import MultipartCreate, MultipartCapabilitiesResponse, MultipartStatus
+batch = MultipartCreate.model_validate(dict(message_id="multipart_create", base_revision=0, primary_ledger_id=plate.project_id,
+    target=dict(mode="initialize", name="Fixture"), sources=[dict(key="source_plate", name="Plate", steps=[
+        dict(op="create_step", local_id="local_stock", feature=dict(op="add_feature", kind="box", name="Stock",
+            operation="add", parameters=dict(length=40, width=20, height=8),
+            placement=dict(origin=[0,0,0], rotation_deg=[0,0,0])))])],
+    instances=[dict(key="instance_base", name="Base", source=dict(kind="new", key="source_plate"),
+        placement=dict(origin=[0,0,0], rotation_deg=[0,0,0]))]))
+fixtures["client"].extend([batch.model_dump(mode="json"),
+    dict(type="design.multipart.capabilities", message_id="multipart_cap"),
+    dict(type="design.multipart.cancel", message_id="multipart_cancel", request_id="multipart_create")])
+fixtures["server"].extend([
+    MultipartCapabilitiesResponse(message_id="multipart_cap", session_id="test", revision=0,
+        can_initialize=True, can_add_group=False).model_dump(mode="json"),
+    MultipartStatus(message_id="multipart_create", phase="building_source", completed_sources=0,
+        total_sources=1, source_name="Plate").model_dump(mode="json")])
+from cadenza_contracts.multipart_commands import MultipartPlan, MultipartPlanResponse, MultipartPromptCapabilitiesResponse
+plan = MultipartPlan.model_validate(batch.model_dump(include={"target", "sources", "instances"}))
+fixtures["client"].extend([
+    dict(type="design.multipart.prompt", message_id="multipart_prompt", base_revision=0,
+        primary_ledger_id=plate.project_id, mode="initialize", prompt="Create fixture"),
+    dict(type="design.multipart.plan.revise", message_id="multipart_revise", base_revision=0,
+        primary_ledger_id=plate.project_id, plan_id="reviewed", plan=plan.model_dump(mode="json")),
+    dict(type="design.multipart.plan.decision", message_id="multipart_decision", base_revision=0,
+        primary_ledger_id=plate.project_id, plan_id="reviewed", action="generate"),
+    dict(type="design.multipart.prompt.capabilities", message_id="multipart_prompt_cap", base_revision=0,
+        primary_ledger_id=plate.project_id)])
+for result in (dict(kind="ready", plan=plan.model_dump(mode="json"), description="Fixture", summary="One plate",
+                    assumptions=[], limitations=["Placement only"]),
+               dict(kind="clarification", question="What thickness?"), dict(kind="unsupported", reason="Motion is unsupported.")):
+    fixtures["server"].append(MultipartPlanResponse.model_validate(dict(message_id="multipart_prompt", plan_id="reviewed",
+        primary_ledger_id=plate.project_id, base_revision=0, result=result)).model_dump(mode="json"))
+fixtures["server"].extend([
+    dict(type="design.multipart.planning.status", message_id="multipart_prompt", phase="thinking"),
+    MultipartPromptCapabilitiesResponse(message_id="multipart_prompt_cap", primary_ledger_id=plate.project_id,
+        base_revision=0, available=True, vision_available=False, max_output_tokens=16000,
+        limits=MultipartCapabilitiesResponse(message_id="multipart_prompt_cap", session_id="test", revision=0,
+            can_initialize=True, can_add_group=False)).model_dump(mode="json")])
 print(json.dumps({
     "client": [parse_client_message(frame).model_dump(mode="json") for frame in fixtures["client"]],
     "server": [parse_server_message(frame).model_dump(mode="json") for frame in fixtures["server"]],

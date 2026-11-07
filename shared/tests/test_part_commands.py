@@ -63,7 +63,7 @@ def test_source_context_contract_bounds():
 def test_creation_and_discovery_versions_are_strict_and_legacy_shape_is_preserved():
     from cadenza_contracts.part_commands import PartCapabilitiesRequest, PartCapabilitiesResponse, PartCapabilitiesV2Response
     from cadenza_contracts.messages import parse_server_message
-    for value in (True, 2.0, "2", 0, 3):
+    for value in (True, 2.0, "2", 0, 4):
         with pytest.raises(ValidationError): PartCapabilitiesRequest.model_validate(dict(message_id="cap", version=value))
         with pytest.raises(ValidationError): PartCreate.model_validate(creation(creation_version=value))
     legacy = PartCapabilitiesResponse(message_id="cap", session_id="test").model_dump(mode="json")

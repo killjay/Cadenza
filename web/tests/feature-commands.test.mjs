@@ -6,6 +6,93 @@ const gear = await loadModule("../src/lib/gear.ts");
   const revolve = await loadModule("../src/lib/revolve.ts");
 const helper = await loadModule("../src/lib/featureCommands.ts", { "./revolve": revolve, "./gear": gear });
 
+test("hollow finishes block detail creation even when suppressed, while existing details stay editable", () => {
+  const stock={id:"feat_stock",kind:"box"},hollow={id:"feat_hollow",kind:"hollow"};
+  const post={id:"feat_post",kind:"hollow_floor_boss",parameters:{hollow_feature_id:hollow.id}};
+  const finish={id:"feat_finish",kind:"fillet",suppressed:true,parameters:{radius:.2,edge:{version:5}}};
+  const ledger={features:[stock,hollow,post,finish]},caps={features:[]};
+  const allowed=op=>helper.commandAvailable(ledger,caps,op,null,null,true,true,true,true,true,true);
+  assert.match(helper.hollowDetailCreationMessage(ledger),/existing details can still be edited/);
+  assert.equal(allowed({op:"add_hollow_floor_hole",name:"Hole",hollow_feature_id:hollow.id,diameter:2,center_uv:[0,0]}),false);
+  assert.equal(allowed({op:"add_hollow_post_bore",name:"Bore",post_feature_id:post.id,diameter:2,mode:"blind",depth:4}),false);
+  assert.equal(allowed({op:"update_hollow_floor_boss",feature_id:post.id,diameter:8,height:12,center_uv:[0,0]}),true);
+});
+
+test("post bores require discovery, active owners and explicit termination", () => {
+  const stock={id:"feat_stock",kind:"box"},hollow={id:"feat_hollow",kind:"hollow"};
+  const post={id:"feat_post",kind:"hollow_floor_boss",parameters:{hollow_feature_id:hollow.id}};
+  const ledger={features:[stock,hollow,post]},caps={features:[]};
+  const op={op:"add_hollow_post_bore",name:"Bore",post_feature_id:post.id,diameter:3,mode:"blind",depth:8};
+  const allowed=(data,operation=op,enabled=true)=>helper.commandAvailable(data,caps,operation,null,null,false,false,false,false,false,enabled);
+  assert.equal(allowed(ledger),true);assert.equal(allowed(ledger,op,false),false);
+  for (const extra of [{diameter:0},{diameter:NaN},{depth:null},{depth:Infinity},{mode:"to_floor"},{post_feature_id:"missing"}])
+    assert.equal(allowed(ledger,{...op,...extra}),false);
+  assert.equal(allowed(ledger,{...op,mode:"to_floor",depth:null}),true);
+  assert.equal(allowed({features:[stock,{...hollow,suppressed:true},post]}),false);
+  assert.equal(allowed({features:[stock,hollow,{...post,suppressed:true}]}),false);
+  const bore={id:"feat_bore",kind:"hollow_post_bore",parameters:{post_feature_id:post.id}};
+  assert.equal(allowed({features:[...ledger.features,bore]}),false);
+  assert.equal(allowed({features:[...ledger.features,{...bore,suppressed:true}]}),false);
+  assert.equal(allowed({features:[...ledger.features,bore]},{op:"update_hollow_post_bore",feature_id:bore.id,diameter:4,mode:"blind",depth:9}),true);
+  assert.equal(allowed({features:[...ledger.features,bore]},{op:"set_suppressed",feature_id:bore.id,suppressed:true}),true);
+  assert.equal(allowed({features:[...ledger.features,{kind:"hole"}]}),false);
+});
+
+test("mounting-post commands require capability, owner and bounded settings", () => {
+  const stock={id:"feat_stock",kind:"box"},owner={id:"feat_hollow",kind:"hollow"};
+  const ledger={features:[stock,owner]},caps={features:[]};
+  const op={op:"add_hollow_floor_boss",name:"Floor hole",hollow_feature_id:owner.id,height:10,diameter:4,center_uv:[0,0]};
+  const allowed=(data,operation=op,enabled=true)=>helper.commandAvailable(data,caps,operation,null,null,false,false,false,false,enabled);
+  const holes=Array.from({length:16},(_,i)=>({id:`feat_hole_${i}`,kind:"hollow_floor_hole",parameters:{hollow_feature_id:owner.id}}));
+  assert.equal(allowed({features:[stock,owner,...holes]}),true);
+  assert.equal(allowed(ledger,{...op,height:Infinity}),false);
+  assert.equal(allowed(ledger),true);assert.equal(allowed(ledger,op,false),false);
+  assert.equal(allowed(ledger,{...op,hollow_feature_id:"missing"}),false);
+  assert.equal(allowed(ledger,{...op,diameter:NaN}),false);assert.equal(allowed(ledger,{...op,center_uv:[0,Infinity]}),false);
+  const posts=Array.from({length:16},(_,i)=>({id:`feat_floor_${i}`,kind:"hollow_floor_boss",parameters:{hollow_feature_id:owner.id}}));
+  assert.equal(allowed({features:[stock,owner,...posts]}),false);
+  assert.equal(allowed({features:[stock,owner,...posts.slice(1)]}),true);
+  assert.equal(allowed({features:[stock,{...owner,suppressed:true}]}),false);
+  assert.equal(allowed({features:[stock,owner,{kind:"hole"}]}),false);
+  assert.equal(allowed({features:[stock,owner,...posts]},{op:"set_suppressed",feature_id:posts[0].id,suppressed:true}),true);
+});
+
+test("floor-hole commands require capability, owner and bounded settings", () => {
+  const stock={id:"feat_stock",kind:"box"},owner={id:"feat_hollow",kind:"hollow"};
+  const ledger={features:[stock,owner]},caps={features:[]};
+  const op={op:"add_hollow_floor_hole",name:"Floor hole",hollow_feature_id:owner.id,diameter:4,center_uv:[0,0]};
+  const allowed=(data,operation=op,enabled=true)=>helper.commandAvailable(data,caps,operation,null,null,false,false,false,enabled);
+  assert.equal(allowed(ledger),true);assert.equal(allowed(ledger,op,false),false);
+  assert.equal(allowed(ledger,{...op,hollow_feature_id:"missing"}),false);
+  assert.equal(allowed(ledger,{...op,diameter:NaN}),false);assert.equal(allowed(ledger,{...op,center_uv:[0,Infinity]}),false);
+  const holes=Array.from({length:16},(_,i)=>({id:`feat_floor_${i}`,kind:"hollow_floor_hole",parameters:{hollow_feature_id:owner.id}}));
+  assert.equal(allowed({features:[stock,owner,...holes]}),false);
+  assert.equal(allowed({features:[stock,owner,...holes.slice(1)]}),true);
+  assert.equal(allowed({features:[stock,{...owner,suppressed:true}]}),false);
+  assert.equal(allowed({features:[stock,owner,{kind:"hole"}]}),false);
+  assert.equal(allowed({features:[stock,owner,...holes]},{op:"set_suppressed",feature_id:holes[0].id,suppressed:true}),true);
+});
+
+test("prepared revolve edits preserve explicit IDs and require v3 support", () => {
+  const feature={id:"feat_turn",kind:"revolve",operation:"add",suppressed:false,placement:{relative_to:null},
+    parameters:{vertices:[[0,0],[10,0],[10,20],[0,20]],angle:360,axis:[0,1,0],corner_ids:["corner_a","corner_b","corner_c","corner_d"]}};
+  const ledger={features:[feature],relationships:{bindings:[]}};
+  const capabilities={version:3,features:[],revolve:{},revolve_edges:["prepare_revolve_edges","update_revolve_corners"]};
+  const op={op:"update_revolve_corners",feature_id:feature.id,angle:360,
+    corners:feature.parameters.vertices.map((position,i)=>({id:feature.parameters.corner_ids[i],position}))};
+  assert.equal(helper.commandAvailable(ledger,capabilities,op),true);
+  assert.equal(helper.commandAvailable(ledger,{...capabilities,version:2},op),false);
+  assert.equal(helper.commandAvailable(ledger,capabilities,{op:"update_revolve",feature_id:feature.id,vertices:feature.parameters.vertices,angle:360}),false);
+  const changed=structuredClone(op);changed.corners[0].id="corner_foreign";
+  assert.equal(helper.commandAvailable(ledger,capabilities,changed),false);
+  changed.corners[0].id="corner_b";assert.equal(helper.commandAvailable(ledger,capabilities,changed),false);
+  const prepare={op:"prepare_revolve_edges",feature_id:feature.id};
+  assert.equal(helper.commandAvailable(ledger,capabilities,prepare,null,null,true),false);
+  delete feature.parameters.corner_ids;
+  assert.equal(helper.commandAvailable(ledger,capabilities,prepare,null,null,true),true);
+  assert.equal(helper.commandAvailable(ledger,capabilities,prepare,null,null,false),false);
+});
+
 test("gear settings reject coercion and controls require dedicated discovery and an eligible source", () => {
   const settings = {module:"1",teeth:"24",height:"5",pressure_angle_deg:"20",shift:"0"};
   assert.equal(gear.readGear(settings).teeth,24);
@@ -105,6 +192,13 @@ test("patterns require explicit seed, strict total count and supported settings"
   assert.equal(helper.patternReason(pattern, source), null);
   const update = helper.patternCommand(data({ count: "8", center_x: "5", center_y: "0" }), source, pattern);
   assert.equal(update.op, "update_circular_pattern"); assert.equal("radius" in update, false);
+  const finish = { id: "feat_finish", kind: "chamfer", suppressed: false, parameters: { width: 1, edge: {
+    version: 2, faces: [{ pattern_feature_id: pattern.id, occurrence_index: 2 }] } } };
+  source.features.push(finish);
+  assert.throws(() => helper.patternCommand(data({count:"2",center_x:"0",center_y:"0"}),source,pattern), /Finished hole 3 would disappear/);
+  assert.equal(helper.patternCommand(data({count:"4",center_x:"0",center_y:"0"}),source,pattern).count,4);
+  finish.suppressed=true;
+  assert.equal(helper.patternCommand(data({count:"2",center_x:"0",center_y:"0"}),source,pattern).count,2);
   assert.equal(helper.commandAvailable(source, { features: [] }, update, {}), true);
   pattern.parameters.axis = [1, 0, 0];
   assert.ok(helper.patternReason(pattern, source));

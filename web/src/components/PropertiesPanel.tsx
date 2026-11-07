@@ -10,6 +10,8 @@ import { SourceRename } from "./SourceRename";
 import { MakeIndependent, IndependentResult } from "./MakeIndependent";
 import { partUsage } from "../lib/assembly";
 import { OccurrenceProperties } from "./OccurrenceProperties";
+import { HollowSelection } from "./HollowControls";
+import { EdgeSelection } from "./EdgeFinishControls";
 
 export interface Inspection { ledgerId: string; featureId?: string; }
 
@@ -42,6 +44,7 @@ export function PropertiesPanel({ inspection, assembly }: { inspection: Inspecti
         <button className="text-accent disabled:opacity-40" disabled={promptDisabled || !state.sourceFaceAvailable
           || state.selections[0].mode !== "face" || !state.selections[0].surface_reference || !!state.selections[0].selection_error}
           onClick={() => state.startFacePrompt("add_on_face")}>Add on this face</button>
+        <HollowSelection />
         {!state.sourceFaceAvailable && <p>Face editing is unavailable on this server.</p>}
         {state.selections[0].selection_error && <p>{state.selections[0].selection_error}</p>}
         {(!state.selections[0].surface_reference || state.selections[0].mode !== "face") && !state.selections[0].selection_error
@@ -70,6 +73,7 @@ export function PropertiesPanel({ inspection, assembly }: { inspection: Inspecti
             <summary>Source name (all uses)</summary><SourceRename key={`${state.sessionRevision}:${ledger.project_id}`} source={ledger} disabled={blocked} />
           </details>}
           <ParameterEditor ledger={ledger} />
+          <EdgeSelection ledgerId={ledger.project_id} />
           <button disabled={promptDisabled} className="my-2 text-accent disabled:opacity-40"
             onClick={() => state.startFeaturePrompt(ledger.project_id)}>Add with AI</button>
           <FeatureCreate key={`${state.sessionId}:${state.sessionRevision}:${ledger.project_id}`} ledger={ledger} />

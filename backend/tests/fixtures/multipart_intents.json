@@ -1,0 +1,16 @@
+{
+  "evidence": "Scripted outputs test validation/lifecycle, not live model accuracy.",
+  "cases": [
+    {"id":"missing_height","prompt":"Create a base, two spacers and a cap; spacer height is unspecified.","output":{"kind":"clarification","question":"What spacer height should I use in millimetres?"}},
+    {"id":"hole_count","prompt":"Add six more holes, six total, to the flange and add a shaft.","output":{"kind":"clarification","question":"Do you want six holes total or six additional holes?"}},
+    {"id":"hole_depth","prompt":"Create a plate with a 6 mm hole and place a spacer above it.","output":{"kind":"clarification","question":"Should the hole go through the plate, or have a specified blind depth?"}},
+    {"id":"revolve_axis","prompt":"Create a turned part and a base using the profile, with no axis specified.","output":{"kind":"clarification","question":"Which axis should the profile revolve around?"}},
+    {"id":"gear_module","prompt":"Make two 24-tooth gears without specifying module.","output":{"kind":"clarification","question":"What module and width should the gears use?"}},
+    {"id":"image_scale","prompt":"Recreate the parts in an unscaled image.","output":{"kind":"clarification","question":"What known dimension sets the scale of the image?"}},
+    {"id":"text_image_conflict","prompt":"Use 20 mm in text where the drawing says 25 mm.","output":{"kind":"clarification","question":"Should I use the 20 mm text dimension or the 25 mm drawing dimension?"}},
+    {"id":"ring_gear","prompt":"Create a planetary gearbox including an internal ring gear.","output":{"kind":"unsupported","reason":"Internal ring gears are not supported by multipart creation yet; I cannot produce the complete requested gearbox."}},
+    {"id":"hollow_recipe","prompt":"Create a hollow enclosure and lid from scratch.","output":{"kind":"unsupported","reason":"This route cannot create hollow features yet. An existing supported enclosure can be reused with a new plain lid."}},
+    {"id":"mates","prompt":"Create two parts with automatic mating faces and functional motion.","output":{"kind":"unsupported","reason":"This route creates placement-only instances, without new mates or motion constraints."}},
+    {"id":"reuse_only","prompt":"Assemble only the existing sources, creating no new parts.","output":{"kind":"unsupported","reason":"Use the assembly editor for a request that only places existing parts."}}
+  ]
+}

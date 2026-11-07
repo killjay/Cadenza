@@ -32,7 +32,7 @@ export function GearControls({ ledger, feature, newPart }: { ledger?: Ledger; fe
   const bound = feature && ledger?.relationships?.bindings.some(b => b.feature_id === feature.id);
   const blocked = state.busy || !!state.preview || !!state.draft || state.draftStarting || state.sourceLoading
     || state.connection !== "open" || state.model?.source === "local" || !!state.faceAttachment;
-  const unavailable = !state.gearCapabilities || (!!newPart && state.partCapabilities?.version !== 2);
+  const unavailable = !state.gearCapabilities || (!!newPart && state.partCapabilities?.version !== 2 && state.partCapabilities?.version !== 3);
   const disabled = blocked || unavailable || !!reason || !!bound || !!feature?.suppressed || (!!newPart && !newPart.name.trim());
   let derived = "";
   try {

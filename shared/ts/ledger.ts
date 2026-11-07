@@ -165,6 +165,7 @@ export interface ShellParameters {
 }
 
 export interface RevolveParameters {
+  corner_ids?: string[];
   vertices: Vec2[];
   angle: number;
   axis: Vec3;
@@ -276,6 +277,27 @@ export interface FastenerFeature extends FeatureBase {
   parameters: FastenerParameters;
 }
 
+export interface HollowOpeningReference {
+  version: 1; input_after_feature_id: string; face: EdgeFaceAnchor;
+}
+export interface HollowFloorHoleFeature extends FeatureBase {
+  kind: "hollow_floor_hole"; operation: "subtract";
+  parameters: { hollow_feature_id: string; diameter: number; center_uv: [number, number] };
+}
+export type PostBoreSettings = { diameter: number } & ({ mode: "blind"; depth: number } | { mode: "to_floor"; depth: null });
+export interface HollowPostBoreFeature extends FeatureBase {
+  kind: "hollow_post_bore"; operation: "subtract";
+  parameters: PostBoreSettings & { post_feature_id: string };
+}
+export interface HollowFloorBossFeature extends FeatureBase {
+  kind: "hollow_floor_boss"; operation: "add";
+  parameters: { hollow_feature_id: string; diameter: number; height: number; center_uv: [number, number] };
+}
+export interface HollowFeature extends FeatureBase {
+  kind: "hollow"; operation: "modify";
+  parameters: { thickness: number; direction: "inward"; opening: HollowOpeningReference };
+}
+
 export interface ShellFeature extends FeatureBase {
   kind: "shell";
   operation: "modify";
@@ -301,6 +323,7 @@ export interface LoftFeature extends FeatureBase {
 }
 
 export type Feature =
+  | HollowPostBoreFeature | HollowFloorBossFeature | HollowFloorHoleFeature | HollowFeature | FilletFeature | ChamferFeature
   | BoxFeature | CylinderFeature | HoleFeature | GearFeature | ConeFeature
   | SphereFeature | TorusFeature | EdgeFilletFeature | EdgeChamferFeature
   | SketchFeature | ProfileFeature | LinearPatternFeature | CircularPatternFeature
@@ -308,6 +331,59 @@ export type Feature =
   | ExtrudeFeature | LoftFeature;
 
 export type FeatureKind = Feature["kind"];
+
+export interface PrimitiveEdgeReference {
+  version: 1; input_after_feature_id: string; curve: "line" | "circle";
+  faces: [EdgeFaceAnchor, EdgeFaceAnchor];
+}
+export interface EdgeFaceAnchor {
+  feature_id: string; feature_kind: "box" | "cylinder" | "hole"; operation: "add" | "subtract"; role: string;
+}
+export interface PatternBoreAnchor extends EdgeFaceAnchor {
+  feature_kind: "hole"; operation: "subtract"; role: "bore";
+  pattern_feature_id: string; pattern_kind: "linear_pattern" | "circular_pattern"; occurrence_index: number;
+}
+export interface PatternEdgeReference {
+  version: 2; input_after_feature_id: string; curve: "circle";
+  faces: [PatternBoreAnchor | EdgeFaceAnchor, PatternBoreAnchor | EdgeFaceAnchor];
+}
+export interface ExtrusionFaceAnchor {
+  feature_id: string; feature_kind: "extrude"; operation: "add";
+  role: "top_face" | "bottom_face" | "side_x_pos" | "side_x_neg" | "side_y_pos" | "side_y_neg" | "lateral_face" | "bore";
+  profile_id: string; entity_id: string | null;
+}
+export interface ProfileEdgeReference {
+  version: 3; input_after_feature_id: string; curve: "line" | "circle";
+  faces: [ExtrusionFaceAnchor, ExtrusionFaceAnchor];
+}
+export interface RevolveEdgeReference {
+  version: 4; input_after_feature_id: string; curve: "circle"; corner_id: string; corner_class: "convex" | "concave";
+  faces: [{ feature_id: string; feature_kind: "revolve"; operation: "add"; role: "annular_face" | "lateral_face" | "bore"; segment: [string, string] },
+    { feature_id: string; feature_kind: "revolve"; operation: "add"; role: "annular_face" | "lateral_face" | "bore"; segment: [string, string] }];
+}
+export interface HollowFaceAnchor {
+  feature_id: string; feature_kind: "hollow" | "hollow_floor_hole" | "hollow_floor_boss" | "hollow_post_bore";
+  operation: "add" | "subtract" | "modify";
+  role: "outer_wall" | "inner_wall" | "opening_rim" | "inner_floor" | "outer_floor" | "post_side" | "post_top" | "bore_side";
+}
+export interface HollowEdgeReference {
+  version: 5; input_after_feature_id: string; hollow_feature_id: string; curve: "circle";
+  faces: [HollowFaceAnchor, HollowFaceAnchor];
+}
+export interface RectangularRimReference {
+  version: 6; input_after_feature_id: string; stock_feature_id: string; hollow_feature_id: string;
+  opening_role: "top_face" | "bottom_face" | "side_x_pos" | "side_x_neg" | "side_y_pos" | "side_y_neg";
+  perimeter: "outer" | "inner"; curve: "rectangular_loop";
+}
+export interface RoundedRectangularRimReference extends Omit<RectangularRimReference, "version"> { version: 7; }
+export type EdgeReference = RoundedRectangularRimReference | RectangularRimReference | HollowEdgeReference | PrimitiveEdgeReference | PatternEdgeReference | ProfileEdgeReference | RevolveEdgeReference;
+export interface FilletFeature extends FeatureBase {
+  kind: "fillet"; operation: "modify"; parameters: { radius: number; edge: EdgeReference };
+}
+
+export interface ChamferFeature extends FeatureBase {
+  kind: "chamfer"; operation: "modify"; parameters: { width: number; edge: EdgeReference };
+}
 
 export interface Part {
   id: string;

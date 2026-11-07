@@ -1,7 +1,7 @@
 /** TypeScript mirror of cadenza_contracts/messages.py. */
 
 import type { Assumption, Ledger, Vec3, SurfaceReference, ProfileEntity, ProfileSolution,
-  DimensionConstraint, CentreConstraint, Relationships, Placement } from "./ledger";
+  DimensionConstraint, CentreConstraint, Relationships, Placement, PostBoreSettings } from "./ledger";
 import type { Ray } from "./geometry";
 
 export const PROTOCOL_VERSION = "1.0.0";
@@ -107,7 +107,7 @@ export interface FeatureCapability {
   suppress: boolean;
   remove: boolean;
 }
-export interface CapabilitiesRequest { type: "design.capabilities"; message_id: string; version?: 1 | 2; }
+export interface CapabilitiesRequest { type: "design.capabilities"; message_id: string; version?: 1 | 2 | 3; }
 export interface PatternCapabilitiesRequest { type: "design.pattern.capabilities"; message_id: string; }
 export type PatternDirection = "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
 export interface PatternCapabilitiesResponse {
@@ -128,6 +128,12 @@ export interface DesignPrompt {
   type: "design.prompt"; message_id: string; base_revision: number; ledger_id: string;
   feature_id?: string | null; scope: "source"; prompt: string; images?: InlineImage[];
   face?: SourceFaceContext | null;
+  post_bore_target?: { post_feature_id: string } | null;
+  hollow_boss_target?: { hollow_feature_id: string } | null;
+  hollow_floor_target?: { hollow_feature_id: string } | null;
+  hollow_opening?: import("./ledger").HollowOpeningReference | null;
+  edge?: import("./ledger").EdgeReference | null;
+  edge_operation?: "fillet" | "chamfer" | null;
   edit_context?: { component_path?: string[] | null; shared_source_confirmed: boolean } | null;
 }
 export interface PromptCapabilitiesRequest { type: "design.prompt.capabilities"; message_id: string; }
@@ -159,7 +165,7 @@ export interface RevolveCapability {
 export type CapabilitiesResponse = {
   type: "design.capabilities"; message_id: string; session_id: string;
   scope: "source"; length_unit: "mm"; features: FeatureCapability[];
-} & ({ version: 1; revolve?: never } | { version: 2; revolve: RevolveCapability });
+} & ({ version: 1; revolve?: never; revolve_edges?: never } | { version: 2; revolve: RevolveCapability; revolve_edges?: never } | { version: 3; revolve: RevolveCapability; revolve_edges: ["prepare_revolve_edges", "update_revolve_corners"] });
 export interface SketchDimensionEdit {
   type: "design.sketch_dimension"; message_id: string; base_revision: number;
   ledger_id: string; feature_id: string; constraint_id: string; value: number;
@@ -232,9 +238,23 @@ export interface GearCapabilitiesResponse extends GearCapabilitiesRequest {
   teeth_min: 3; teeth_max: 128; max_active_gears: 1;
 }
 export type CommandOperation =
+  | ({ op: "add_hollow_post_bore"; name: string; post_feature_id: string } & PostBoreSettings)
+  | ({ op: "update_hollow_post_bore"; feature_id: string } & PostBoreSettings)
+  | { op: "add_hollow_floor_boss"; name: string; hollow_feature_id: string; diameter: number; height: number; center_uv: [number, number] }
+  | { op: "add_hollow_floor_hole"; name: string; hollow_feature_id: string; diameter: number; center_uv: [number, number] }
+  | { op: "update_hollow_floor_boss"; feature_id: string; diameter: number; height: number; center_uv: [number, number] }
+  | { op: "update_hollow_floor_hole"; feature_id: string; diameter: number; center_uv: [number, number] }
+  | { op: "add_hollow"; name: string; thickness: number; opening: import("./ledger").HollowOpeningReference }
+  | { op: "update_hollow"; feature_id: string; thickness: number }
+  | { op: "add_fillet"; name: string; radius: number; edge: import("./ledger").EdgeReference }
+  | { op: "update_fillet"; feature_id: string; radius: number }
+  | { op: "add_chamfer"; name: string; width: number; edge: import("./ledger").EdgeReference }
+  | { op: "update_chamfer"; feature_id: string; width: number }
   | (GearSettings & { op: "add_gear"; name: string; operation: "add"; placement: CommandPlacement })
   | (GearSettings & { op: "update_gear"; feature_id: string })
   | { op: "add_revolve"; name: string; operation: "add" | "subtract"; placement: CommandPlacement; vertices: [number, number][]; angle: number }
+  | { op: "prepare_revolve_edges"; feature_id: string }
+  | { op: "update_revolve_corners"; feature_id: string; corners: {id: string | null; position: [number, number]}[]; angle: number }
   | { op: "update_revolve"; feature_id: string; vertices: [number, number][]; angle: number }
   | { op: "add_linear_pattern"; name: string; target_feature: string; count: number; spacing: number; direction: PatternDirection }
   | { op: "add_circular_pattern"; name: string; target_feature: string; count: number; center_xy: [number, number] }
@@ -259,17 +279,73 @@ export interface DesignCommand {
 }
 
 export type PartOperation = Extract<CommandOperation, { op: "add_feature"; kind: "box" | "cylinder" | "hole" } | { op: "add_gear" | "add_revolve" }>;
-export interface PartCreate { creation_version?: 1 | 2; type: "design.part.create"; message_id: string; base_revision: number; name: string; operations: PartOperation[]; }
+export interface MultipartPlan {
+  target: { mode: "initialize"; name: string }
+    | { mode: "add_group"; name: string; instance_name: string; placement: AbsoluteAssemblyPlacement };
+  sources: { key: string; name: string; steps: PartCreationStep[] }[];
+  instances: { key: string; name: string; placement: AbsoluteAssemblyPlacement;
+    source: { kind: "new"; key: string } | { kind: "existing"; ledger_id: string } }[];
+}
+export interface MultipartCreate extends MultipartPlan {
+  type: "design.multipart.create"; version?: 1; message_id: string; base_revision: number; primary_ledger_id: string;
+}
+export interface MultipartPlanRequest { version?: 1; message_id: string; base_revision: number; primary_ledger_id: string; }
+export interface MultipartPrompt extends MultipartPlanRequest {
+  type: "design.multipart.prompt"; mode: "initialize" | "add_group"; prompt: string;
+  images?: InlineImage[]; reply_to?: string | null;
+}
+export interface MultipartPlanDecision extends MultipartPlanRequest {
+  type: "design.multipart.plan.decision"; plan_id: string; action: "generate" | "discard";
+}
+export interface MultipartPlanRevise extends MultipartPlanRequest {
+  type: "design.multipart.plan.revise"; plan_id: string; plan: MultipartPlan;
+}
+export interface MultipartPromptCapabilitiesRequest extends MultipartPlanRequest { type: "design.multipart.prompt.capabilities"; }
+export interface MultipartPromptCapabilitiesResponse extends MultipartPromptCapabilitiesRequest {
+  available: boolean; can_revise?: boolean; vision_available: boolean; reason: string | null; limits: MultipartCapabilitiesResponse;
+  max_turns: 4; planning_timeout_s: 60; max_context_bytes: 200000; max_output_tokens: number;
+}
+export interface MultipartPlanResponse extends MultipartPlanRequest {
+  type: "design.multipart.plan"; plan_id: string; revised_from?: string | null;
+  result: { kind: "ready"; plan: MultipartPlan; description: string; summary: string;
+    assumptions: { field: string; value: string | number | boolean | null; basis: string; confidence: number }[]; limitations: string[] }
+    | { kind: "clarification"; question: string } | { kind: "unsupported"; reason: string };
+}
+export interface MultipartPlanningStatus {
+  type: "design.multipart.planning.status"; version: 1; message_id: string; plan_id: string | null;
+  phase: "thinking" | "ready" | "clarification" | "unsupported" | "discarded" | "cancelled" | "failed";
+}
+export interface MultipartCancel { type: "design.multipart.cancel"; version?: 1; message_id: string; request_id: string; }
+export interface MultipartCapabilitiesRequest { type: "design.multipart.capabilities"; version?: 1; message_id: string; }
+export interface MultipartCapabilitiesResponse extends MultipartCapabilitiesRequest {
+  version: 1; session_id: string; revision: number; can_initialize: boolean; can_add_group: boolean; reason: string | null;
+  max_new_sources: 8; max_steps_per_source: 24; max_total_steps: 96; max_pattern_copies: 128; max_instances: 16;
+  max_sources: 32; max_subassemblies: 8; max_components: 32; max_leaves: 64; max_depth: 3;
+  max_expanded_work: 512; batch_timeout_s: 180; creation_version: 3; placement_only: true;
+}
+export interface MultipartStatus {
+  type: "design.multipart.status"; version: 1; message_id: string;
+  phase: "admitted" | "compiling" | "building_source" | "building_assembly" | "verifying" | "preview_ready" | "cancelled" | "failed";
+  completed_sources: number; total_sources: number; source_name: string | null;
+}
+export type PartRecipeFeature = PartOperation
+  | (Omit<Extract<CommandOperation, { op: "add_linear_pattern" }>, "target_feature"> & { target_local_id: string })
+  | (Omit<Extract<CommandOperation, { op: "add_circular_pattern" }>, "target_feature"> & { target_local_id: string });
+export interface PartCreationStep { op: "create_step"; local_id: string; feature: PartRecipeFeature; }
+export type PartCreate = { type: "design.part.create"; message_id: string; base_revision: number; name: string }
+  & ({ creation_version?: 1 | 2; operations: PartOperation[] } | { creation_version: 3; operations: PartCreationStep[] });
 export interface PartRename { type: "design.part.rename"; message_id: string; base_revision: number; ledger_id: string; name: string; }
-export interface PartPrompt { creation_version?: 1 | 2; type: "design.part.prompt"; message_id: string; base_revision: number; name: string; prompt: string; images: InlineImage[]; }
+export interface PartPrompt { creation_version?: 1 | 2 | 3; type: "design.part.prompt"; message_id: string; base_revision: number; name: string; prompt: string; images: InlineImage[]; }
 export interface PartViewRequest { type: "design.part.view"; message_id: string; base_revision: number; ledger_id: string; component_path?: string[] | null; }
 export interface PartViewReady { type: "design.part.view_ready"; message_id: string; session_id: string; revision: number;
   ledger_id: string; view_id: string; glb_url: string | null; step_url: string | null; empty: boolean;
   component_path?: string[] | null; source_to_project?: number[] | null; context_glb_url?: string | null; context_warning?: string | null; }
-export interface PartCapabilitiesRequest { version?: 1 | 2; type: "design.part.capabilities"; message_id: string; }
+export interface PartCapabilitiesRequest { version?: 1 | 2 | 3; type: "design.part.capabilities"; message_id: string; }
 export type PartCapabilitiesResponse = { type: "design.part.capabilities"; message_id: string; session_id: string;
   max_operations: 32; max_sources: 32; source_view: true; source_context?: true; rename_source?: true; }
-  & ({ version: 1; starter_kinds: ["box", "cylinder"] } | { version: 2; starter_kinds: ["box", "cylinder", "revolve", "gear"] });
+  & ({ version: 1; starter_kinds: ["box", "cylinder"] } | { version: 2; starter_kinds: ["box", "cylinder", "revolve", "gear"] }
+    | { version: 3; starter_kinds: ["box", "cylinder", "revolve", "gear"]; local_references: true;
+        pattern_operations: ["add_linear_pattern", "add_circular_pattern"]; max_pattern_copies: 128 });
 
 export type AssemblyOperation =
   | { op: "initialize_assembly"; name: string }
@@ -297,12 +373,14 @@ export type AssemblyCapabilitiesResponse = { type: "design.assembly.capabilities
   ({ version: 1 } | { version: 2 | 3 | 4; owner_path: string[]; max_subassemblies: 8; max_initial_children: 16 });
 
 export type ClientMessage =
+  | MultipartCreate | MultipartCancel | MultipartCapabilitiesRequest
+  | MultipartPrompt | MultipartPlanDecision | MultipartPlanRevise | MultipartPromptCapabilitiesRequest
   | AssemblyCommand | AssemblyCapabilitiesRequest | AssemblyPrompt | AssemblyPromptCapabilitiesRequest
   | PartCreate | PartRename | PartPrompt | PartViewRequest | PartCapabilitiesRequest
   | ClientHello | UserPrompt | SpatialProbe | LedgerRequest | LedgerCreate
   | SessionReset | SessionUndo | SessionRedo | Ping | ClientLog | ParameterEdit | NamedParameterEdit | SketchDimensionEdit | PreviewDecision
   | DraftStart | DraftUpdate | DraftAction | DraftPrompt | DraftProposalDecision | DesignCommand | CapabilitiesRequest
-  | DesignPrompt | PromptCapabilitiesRequest | PatternCapabilitiesRequest | GearCapabilitiesRequest;
+  | DesignPrompt | PromptCapabilitiesRequest | PatternCapabilitiesRequest | GearCapabilitiesRequest | EdgeCapabilitiesRequest | HollowCapabilitiesRequest | PostBoreCapabilitiesRequest | HollowBossCapabilitiesRequest | HollowHoleCapabilitiesRequest | ChamferCapabilitiesRequest | EdgeCandidatesRequest;
 export type ClientFrame = ClientMessage;
 
 export interface Limits {
@@ -460,11 +538,49 @@ export interface PreviewReady {
 export interface PreviewClosed { type: "design.preview_closed"; message_id: string; preview_id: string; }
 
 export type ServerMessage =
+  | MultipartCapabilitiesResponse | MultipartStatus
+  | MultipartPromptCapabilitiesResponse | MultipartPlanResponse | MultipartPlanningStatus
+  | EdgeCapabilitiesResponse | HollowCapabilitiesResponse | PostBoreCapabilitiesResponse | HollowBossCapabilitiesResponse | HollowHoleCapabilitiesResponse | ChamferCapabilitiesResponse | EdgeCandidatesResponse
   | AssemblyCapabilitiesResponse | AssemblyPromptCapabilitiesResponse
   | PartViewReady | PartCapabilitiesResponse | GearCapabilitiesResponse
   | SessionReady | CapabilitiesResponse | PromptCapabilitiesResponse | PatternCapabilitiesResponse | AgentStatus | AgentMessage | LedgerUpdated | GeometryReady
   | GeometryFailed | SpatialResult | ErrorMessage | Pong | PreviewReady | PreviewClosed | DraftState | DraftClosed | DraftProposal;
 export type ServerFrame = ServerMessage;
+
+export interface ChamferCapabilitiesRequest { type: "design.chamfer.capabilities"; message_id: string; }
+export interface ChamferCapabilitiesResponse extends ChamferCapabilitiesRequest {
+  session_id: string; version: 1; operations: ["chamfer"]; mode: "equal_distance";
+}
+export interface HollowBossCapabilitiesRequest { type: "design.hollow_boss.capabilities"; message_id: string; }
+export interface HollowBossCapabilitiesResponse extends HollowBossCapabilitiesRequest {
+  session_id: string; version: 1; operations: ["add_hollow_floor_boss", "update_hollow_floor_boss"];
+  mode: "solid_floor_post"; source_kinds: ["box", "cylinder"]; max_posts: 16;
+}
+export interface HollowHoleCapabilitiesRequest { type: "design.hollow_hole.capabilities"; message_id: string; }
+export interface HollowHoleCapabilitiesResponse extends HollowHoleCapabilitiesRequest {
+  session_id: string; version: 1; operations: ["add_hollow_floor_hole", "update_hollow_floor_hole"];
+  mode: "through_floor"; source_kinds: ["box", "cylinder"]; max_holes: 16;
+}
+export interface HollowCapabilitiesRequest { type: "design.hollow.capabilities"; message_id: string; }
+export interface HollowCapabilitiesResponse extends HollowCapabilitiesRequest {
+  session_id: string; version: 1; operations: ["add_hollow", "update_hollow"];
+  direction: "inward"; source_kinds: ["box", "cylinder"]; max_openings: 1;
+}
+export interface EdgeCapabilitiesRequest { type: "design.edge.capabilities"; message_id: string; version?: 1 | 2 | 3 | 4 | 5 | 6 | 7; }
+export interface EdgeCapabilitiesResponse extends EdgeCapabilitiesRequest {
+  session_id: string; version: 1 | 2 | 3 | 4 | 5 | 6 | 7; curves: ["line", "circle"]; operations: ["fillet"];
+  reference_versions?: [1, 2] | [1, 2, 3] | [1, 2, 3, 4] | [1, 2, 3, 4, 5] | [1, 2, 3, 4, 5, 6] | [1, 2, 3, 4, 5, 6, 7]; pattern_classes?: ["linear_row", "circular_full"];
+  revolve_classes?: ["rectilinear_full"];
+  hollow_classes?: ["cup_rims", "floor_hole_openings", "post_tops", "post_bore_entrances"];
+  max_hollow_finishes?: 8;
+  rectangular_rims?: { operations: ["chamfer"] | ["fillet", "chamfer"]; selection: "complete_perimeter" };
+  profile_classes?: ["rectangle", "circle"];
+}
+export interface EdgeCandidatesRequest {
+  type: "design.edge.candidates"; message_id: string; ledger_id: string; base_revision: number; reference_version?: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+}
+export interface EdgeCandidate { id: string; label: string; reference: import("./ledger").EdgeReference; points: Vec3[]; }
+export interface EdgeCandidatesResponse extends EdgeCandidatesRequest { session_id: string; candidates: EdgeCandidate[]; }
 
 export interface BlobHeader {
   type: "geometry.blob";
@@ -492,6 +608,8 @@ export function decodeBlobFrame(frame: ArrayBuffer): { header: BlobHeader; paylo
 }
 
 const SERVER_MESSAGE_TYPES = new Set([
+  "design.multipart.capabilities", "design.multipart.status",
+  "design.multipart.prompt.capabilities", "design.multipart.plan", "design.multipart.planning.status",
   "design.assembly.prompt.capabilities",
   "design.assembly.capabilities",
   "design.part.capabilities", "design.part.view_ready",
@@ -500,11 +618,15 @@ const SERVER_MESSAGE_TYPES = new Set([
   "session.ready", "agent.status", "agent.message", "ledger.updated",
   "geometry.ready", "geometry.failed", "spatial.result", "error", "pong",
   "design.preview", "design.preview_closed",
+  "design.hollow.capabilities",
+  "design.post_bore.capabilities", "design.hollow_boss.capabilities", "design.hollow_hole.capabilities",
   "design.capabilities",
   "sketch.draft_state", "sketch.draft_closed", "sketch.proposal",
 ]);
 
 const CLIENT_MESSAGE_TYPES = new Set([
+  "design.multipart.create", "design.multipart.cancel", "design.multipart.capabilities",
+  "design.multipart.prompt", "design.multipart.plan.decision", "design.multipart.plan.revise", "design.multipart.prompt.capabilities",
   "design.assembly.prompt", "design.assembly.prompt.capabilities",
   "design.assembly.command",
   "design.assembly.capabilities",
@@ -516,6 +638,8 @@ const CLIENT_MESSAGE_TYPES = new Set([
   "design.parameter", "design.named_parameter", "design.sketch_dimension", "design.preview_decision",
   "sketch.draft_start", "sketch.draft_update", "sketch.draft_action", "sketch.prompt", "sketch.proposal_decision",
   "design.command",
+  "design.hollow.capabilities",
+  "design.post_bore.capabilities", "design.hollow_boss.capabilities", "design.hollow_hole.capabilities",
   "design.capabilities",
 ]);
 
@@ -527,4 +651,11 @@ export function isClientMessage(value: unknown): value is ClientMessage {
 export function isServerMessage(value: unknown): value is ServerMessage {
   return typeof value === "object" && value !== null
     && SERVER_MESSAGE_TYPES.has(String((value as { type?: unknown }).type));
+}
+
+export interface PostBoreCapabilitiesRequest { type: "design.post_bore.capabilities"; message_id: string; }
+export interface PostBoreCapabilitiesResponse extends PostBoreCapabilitiesRequest {
+  session_id: string; version: 1; operations: ["add_hollow_post_bore", "update_hollow_post_bore"];
+  modes: ["blind", "to_floor"]; owner_kinds: ["hollow_floor_boss"];
+  max_bores: 16; one_per_post: true; preserves_floor: true;
 }

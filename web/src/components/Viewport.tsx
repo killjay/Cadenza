@@ -16,6 +16,7 @@ import type { PickMeshData } from "../viewport/pick";
 import { occt } from "../workers/occtClient";
 import { useStore } from "../lib/store";
 import type { Vec3, SurfaceReference, SourceGeometryContext } from "../lib/types";
+import { edgeOverlay } from "../viewport/edges";
 
 /** Drag threshold, in px, above which a pointerup is an orbit and not a click. */
 const CLICK_SLOP = 4;
@@ -35,6 +36,13 @@ export function Viewport() {
   const showContext = useStore(s => s.showContext);
   const sketchActive = useStore(s => !!s.draft && !s.preview);
   const selections = useStore((s) => s.selections);
+  const edgeView = useStore(s => s.edgeView);
+
+  useEffect(() => {
+    if (!vpRef.current || !edgeView || edgeView.loading) return;
+    return edgeOverlay(vpRef.current, edgeView.candidates, edgeView.selected, displayFrame.current,
+      id => useStore.getState().selectEdge(id));
+  }, [edgeView]);
 
   /* ---------------- mount ---------------- */
 
@@ -267,7 +275,7 @@ export function Viewport() {
     let lastClickTime = 0;
     const blocked = () => {
       const state = useStore.getState();
-      return state.preview?.display_ledger_id || (state.draft && !state.preview) || (state.selectedSourceId
+      return state.edgeView || state.preview?.display_ledger_id || (state.draft && !state.preview) || (state.selectedSourceId
         && (state.sourceLoading || !state.sourceView || state.model?.source !== "source" || state.model.pickMs === undefined));
     };
 

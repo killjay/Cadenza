@@ -19,11 +19,13 @@ export function PartCreate() {
         <label className="block">Starting shape <select aria-label="Starting shape" value={kind}
           onChange={e => { if (requestNumericDraftDiscard(window)) setKind(e.target.value as typeof kind); }} className="ml-2 bg-chrome">
           <option value="box">Box</option><option value="cylinder">Cylinder</option>
-          {state.partCapabilities?.version === 2 && state.gearCapabilities && <option value="gear">Spur gear</option>}
-          {state.partCapabilities?.version === 2 && state.capabilities?.revolve && <option value="revolve">Revolve</option>}
+          {(state.partCapabilities?.version === 2 || state.partCapabilities?.version === 3) && state.gearCapabilities && <option value="gear">Spur gear</option>}
+          {(state.partCapabilities?.version === 2 || state.partCapabilities?.version === 3) && state.capabilities?.revolve && <option value="revolve">Revolve</option>}
         </select></label>
         <button className="text-accent disabled:opacity-40" type="button" disabled={!name.trim() || !state.agentsAvailable}
           onClick={() => state.startPartPrompt(name)}>Create with AI</button>
+        {state.partCapabilities?.version === 3 && state.patternCapabilities && state.gearCapabilities && state.capabilities?.revolve
+          && <p className="text-ink-4">Create with AI can include holes and repeated features in one preview.</p>}
       </fieldset>
       {kind === "gear" ? <GearControls key={`gear:${state.sessionId}:${state.sessionRevision}`} newPart={{ name, onPreview: op => state.createPart(name, [op]) }} />
         : kind === "revolve" ? <RevolveControls key={`revolve:${state.sessionId}:${state.sessionRevision}`} newPart={{ name, onPreview: op => state.createPart(name, [op]) }} />

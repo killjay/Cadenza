@@ -75,6 +75,8 @@ class PlaneSpec:
     kind: Literal["plane"] = "plane"
     profile_id: str | None = None
     entity_id: str | None = None
+    segment: tuple[str, str] | None = None
+    revolve_bounds: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,8 @@ class CylinderSpec:
     kind: Literal["cylinder"] = "cylinder"
     profile_id: str | None = None
     entity_id: str | None = None
+    segment: tuple[str, str] | None = None
+    revolve_bounds: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -298,17 +302,20 @@ def surfaces_for(f: RFeature, plan: BuildPlan | None = None) -> list[Spec]:
         ]
 
     elif f.kind == "revolve":
-        solid_side = f.operation == "add"
-        verts = f.p.get("vertices", [])
-        if verts:
-            ys = [v[1] for v in verts]
-            zmin = min(ys)
-            zmax = max(ys)
-            out += [
-                PlaneSpec("top_face", P((0, 0, zmax)), D((0, 0, 1 if solid_side else -1))),
-                PlaneSpec("bottom_face", P((0, 0, zmin)), D((0, 0, -1 if solid_side else 1))),
-            ]
-
+        from cadenza_contracts.revolve import revolve_edges_reason
+        from cadenza_geometry.revolve_edge_verification import segments
+        if revolve_edges_reason(dict(kind=f.kind, operation=f.operation, parameters=f.p,
+                placement=dict(relative_to=f.relative_to))) is None:
+            for segment in segments(f):
+                a, b = segment["a"], segment["b"]
+                bounds = (min(a[0], b[0]), max(a[0], b[0]), min(a[1], b[1]), max(a[1], b[1]))
+                identity = segment["segment"] if f.p.get("corner_ids") else None
+                if segment["plane"]:
+                    out.append(PlaneSpec(segment["role"], P((0, a[1], 0)), D((0, segment["normal"][1], 0)),
+                        segment=identity, revolve_bounds=bounds))
+                elif a[0] > 0:
+                    out.append(CylinderSpec(segment["role"], P((0, 0, 0)), D((0, 1, 0)), a[0],
+                        material_inside=segment["normal"][0] > 0, segment=identity, revolve_bounds=bounds))
 
     elif f.kind == "sphere":
         r = f.p["diameter"] / 2
@@ -557,6 +564,13 @@ def attribute(
                 score = _flank_score(fp, spec)
             if score is None:
                 continue
+            bounds = getattr(spec, "revolve_bounds", None)
+            if bounds is not None:
+                local = feature_location(feat, plan).inverse() * face
+                samples = [e.position_at(t) for e in local.edges() for t in (0, .25, .5, .75)]
+                if not samples or any(not (bounds[0]-DIST_TOL <= math.hypot(p.X, p.Z) <= bounds[1]+DIST_TOL
+                        and bounds[2]-DIST_TOL <= p.Y <= bounds[3]+DIST_TOL) for p in samples):
+                    continue
             matches.append((score, feat, spec))
             # Ties break toward the LATER feature: when two features genuinely
             # declare the same surface, the one applied last is the one whose
@@ -571,5 +585,7 @@ def attribute(
             others = sorted({m[1].id for m in matches} - {best[1].id})
             if others:
                 ambiguity[i] = others
+            elif getattr(best[2], "revolve_bounds", None) is not None and len(matches) != 1:
+                ambiguity[i] = [best[1].id]
 
     return attribution, ambiguity

@@ -40,7 +40,7 @@ def test_version_three_discovery_and_legacy_joint_shape():
     assert "twist_deg" not in joint.model_dump(mode="json")
 
 
-@pytest.mark.parametrize("version", [True, "2", 2.0, 3, None])
+@pytest.mark.parametrize("version", [True, "2", 2.0, 15, None])
 def test_document_version_does_not_coerce_unknown_or_noninteger_values(version):
     from cadenza_contracts.project import load_document
     with pytest.raises(ValidationError):

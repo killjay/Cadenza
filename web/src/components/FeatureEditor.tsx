@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import { HollowControls } from "./HollowControls";
+import { PostBoreControls } from "./PostBoreControls";
+import { HollowBossControls } from "./HollowBossControls";
+import { HollowHoleControls } from "./HollowHoleControls";
 import { useStore } from "../lib/store";
 import { featureEditCommands, fieldBinding, readNumber, simpleFeature, sourceNotice } from "../lib/featureCommands";
 import type { FeatureEditField } from "../lib/featureCommands";
@@ -7,6 +11,7 @@ import { isPattern } from "../lib/featureCommands";
 import { PatternControls } from "./PatternControls";
 import { NumericInput } from "./NumericInput";
 import { GearControls } from "./GearControls";
+import { EdgeFinishControls } from "./EdgeFinishControls";
 import { RevolveControls } from "./RevolveControls";
 
 function useDraftGuard(dirty: boolean, reset: () => void) {
@@ -91,6 +96,22 @@ function NumericField({ label, value, signed, disabled, submit }: {
 export function FeatureEditor({ ledgerId, feature }: { ledgerId: string; feature: Feature }) {
   const state = useStore(), ledger = state.ledgers[ledgerId];
   if (!ledger || ledger.assembly) return null;
+  if (feature.kind === "hollow_post_bore") {
+    const post=ledger.features.find(f=>f.id===feature.parameters.post_feature_id);
+    return post?.kind==="hollow_floor_boss" ? <PostBoreControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`} ledgerId={ledgerId} post={post} feature={feature} /> : <p>The mounting post is missing.</p>;
+  }
+  if (feature.kind === "hollow_floor_boss") {
+    const owner = ledger.features.find(f => f.id === feature.parameters.hollow_feature_id);
+    return owner?.kind === "hollow" ? <HollowBossControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`}
+      ledgerId={ledgerId} owner={owner} feature={feature} /> : <p>The Hollow owner is missing.</p>;
+  }
+  if (feature.kind === "hollow_floor_hole") {
+    const owner = ledger.features.find(f => f.id === feature.parameters.hollow_feature_id);
+    return owner?.kind === "hollow" ? <HollowHoleControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`}
+      ledgerId={ledgerId} owner={owner} feature={feature} /> : <p>The Hollow owner is missing.</p>;
+  }
+  if (feature.kind === "hollow") return <HollowControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`} ledgerId={ledgerId} feature={feature} />;
+  if ((feature.kind === "fillet" || feature.kind === "chamfer")) return <EdgeFinishControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`} ledgerId={ledgerId} feature={feature} />;
   if (feature.kind === "gear") return <GearControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`} ledger={ledger} feature={feature} />;
   if (feature.kind === "revolve") return <RevolveControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`} ledger={ledger} feature={feature} />;
   if (isPattern(feature)) return <PatternControls key={`${state.sessionId}:${state.sessionRevision}:${feature.id}`} ledger={ledger} feature={feature} />;

@@ -266,7 +266,7 @@ FEATURE VOCABULARY (this is all you have; compose these)
   edge_fillet -> radius, length (optional). operation: modify
   edge_chamfer -> width, length (optional). operation: modify
   sketch   -> vertices (list of [x,y]), height, draft_angle
-  shell    -> thickness, open_faces (list of face hashes as strings). operation: modify
+  shell/hollow -> do not author or modify here. Ask the user to select a planar face and use Hollow from this face; existing hollow edits use feature controls.
   revolve  -> vertices (list of [x,y]), angle, axis ([x,y,z])
   loft     -> sections (list of dicts)
   extrude  -> target_feature (must be feature ID), amount, twist, taper

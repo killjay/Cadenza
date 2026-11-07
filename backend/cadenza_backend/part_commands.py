@@ -9,6 +9,7 @@ from cadenza_backend.agents.model_client import AIError, AINotConfigured, AIRefu
 from cadenza_backend.config import get_settings
 from cadenza_backend.contracts_bridge import CadenzaError, ErrorCode, PatchOp
 from cadenza_backend.design_commands import compile_source_command
+from cadenza_backend.part_recipes import compile_part_recipe
 from cadenza_backend.edit_preview import pending, publish_preview
 from cadenza_backend.geometry_jobs import build_design
 from cadenza_backend.ledger_store import LedgerStore, apply_patch
@@ -34,9 +35,12 @@ def admit_creation(session, request: PartRequest) -> None:
 async def create_part(session, request: PartCreate, emit, *, prompt="", assumptions=None):
     admit_creation(session, request)
     source = LedgerStore.new(request.name).ledger
-    command = DesignCommand.model_validate(dict(message_id=request.message_id, base_revision=request.base_revision,
-        ledger_id=source.project_id, operations=[op.model_dump(mode="json") for op in request.operations]))
-    source = apply_patch(source, compile_source_command(source, command)).ledger
+    if request.creation_version == 3:
+        source = compile_part_recipe(source, request)
+    else:
+        command = DesignCommand.model_validate(dict(message_id=request.message_id, base_revision=request.base_revision,
+            ledger_id=source.project_id, operations=[op.model_dump(mode="json") for op in request.operations]))
+        source = apply_patch(source, compile_source_command(source, command)).ledger
     ledgers = session.stage({source.project_id: source})
     outcome = await build_design(ledgers, session.primary_ledger_id)
     if not outcome.ok:
@@ -44,7 +48,8 @@ async def create_part(session, request: PartCreate, emit, *, prompt="", assumpti
     await publish_preview(session, ledgers, outcome, request.message_id, emit,
         summary=f"Create source part: {request.name}. No assembly instances are added.",
         prompt=prompt, assumptions=assumptions, display_ledger_id=source.project_id,
-        verification_scope=(source.project_id, None))
+        verification_scope=(source.project_id, None),
+        recipe_source_id=source.project_id if request.creation_version == 3 else None)
 
 
 async def rename_part(session, request: PartRename, emit):
@@ -109,6 +114,6 @@ async def prompt_part(session, request: PartPrompt, emit, *, client=None):
                 operations=[op.model_dump(mode="json") for op in result.operations]))
         except ValidationError as exc:
             raise CadenzaError(ErrorCode.AGENT_INVALID_OUTPUT,
-                "New parts require creation operations supported by this request version. Add dependent features after Apply.") from exc
+                "The part proposal contains unsupported steps or invalid references. Revise the request.") from exc
         await create_part(session, creation, emit, prompt=request.prompt, assumptions=result.assumptions)
     await emit(AgentStatus(message_id=request.message_id, phase=AgentPhase.DONE, detail="Review the response before continuing."))

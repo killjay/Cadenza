@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "project_id": "prj_062f6187a8b8",
+  "revision": 0,
+  "metadata": {
+    "name": "Untitled Part",
+    "workspace_mode": "3D",
+    "global_units": "mm",
+    "manufacturing_intent": null,
+    "tolerance_class": null
+  },
+  "relationships": {
+    "parameters": {},
+    "bindings": [],
+    "constraints": []
+  },
+  "features": [
+    {
+      "id": "feat_profile",
+      "name": "Plate profile",
+      "suppressed": false,
+      "placement": {
+        "origin": [
+          11.0,
+          -7.0,
+          23.0
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "relative_to": null
+      },
+      "targets": [],
+      "ai_context": {
+        "original_intent": null,
+        "assumptions": []
+      },
+      "kind": "profile",
+      "operation": "add",
+      "parameters": {
+        "entities": [
+          {
+            "id": "ent_outer",
+            "kind": "rectangle",
+            "operation": "add",
+            "x": 0.0,
+            "y": 0.0,
+            "width": 80.0,
+            "height": 50.0,
+            "diameter": null
+          },
+          {
+            "id": "ent_bore",
+            "kind": "circle",
+            "operation": "subtract",
+            "x": -20.0,
+            "y": 0.0,
+            "width": null,
+            "height": null,
+            "diameter": 8.0
+          },
+          {
+            "id": "ent_second",
+            "kind": "circle",
+            "operation": "subtract",
+            "x": 20.0,
+            "y": 0.0,
+            "width": null,
+            "height": null,
+            "diameter": 8.0
+          }
+        ],
+        "constraints": [
+          {
+            "id": "con_0_width",
+            "kind": "dimension",
+            "entity_id": "ent_outer",
+            "parameter": "width",
+            "value": 80.0
+          },
+          {
+            "id": "con_0_height",
+            "kind": "dimension",
+            "entity_id": "ent_outer",
+            "parameter": "height",
+            "value": 50.0
+          },
+          {
+            "id": "con_0_x",
+            "kind": "dimension",
+            "entity_id": "ent_outer",
+            "parameter": "x",
+            "value": 0.0
+          },
+          {
+            "id": "con_0_y",
+            "kind": "dimension",
+            "entity_id": "ent_outer",
+            "parameter": "y",
+            "value": 0.0
+          },
+          {
+            "id": "con_1_diameter",
+            "kind": "dimension",
+            "entity_id": "ent_bore",
+            "parameter": "diameter",
+            "value": 8.0
+          },
+          {
+            "id": "con_1_x",
+            "kind": "dimension",
+            "entity_id": "ent_bore",
+            "parameter": "x",
+            "value": -20.0
+          },
+          {
+            "id": "con_1_y",
+            "kind": "dimension",
+            "entity_id": "ent_bore",
+            "parameter": "y",
+            "value": 0.0
+          },
+          {
+            "id": "con_2_diameter",
+            "kind": "dimension",
+            "entity_id": "ent_second",
+            "parameter": "diameter",
+            "value": 8.0
+          },
+          {
+            "id": "con_2_x",
+            "kind": "dimension",
+            "entity_id": "ent_second",
+            "parameter": "x",
+            "value": 20.0
+          },
+          {
+            "id": "con_2_y",
+            "kind": "dimension",
+            "entity_id": "ent_second",
+            "parameter": "y",
+            "value": 0.0
+          }
+        ],
+        "solution": {
+          "status": "fully_constrained",
+          "degrees_of_freedom": 0,
+          "conflicts": [],
+          "redundant": [],
+          "free_parameters": [],
+          "entities": [
+            {
+              "id": "ent_outer",
+              "kind": "rectangle",
+              "operation": "add",
+              "x": 0.0,
+              "y": 0.0,
+              "width": 80.0,
+              "height": 50.0,
+              "diameter": null
+            },
+            {
+              "id": "ent_bore",
+              "kind": "circle",
+              "operation": "subtract",
+              "x": -20.0,
+              "y": 0.0,
+              "width": null,
+              "height": null,
+              "diameter": 8.0
+            },
+            {
+              "id": "ent_second",
+              "kind": "circle",
+              "operation": "subtract",
+              "x": 20.0,
+              "y": 0.0,
+              "width": null,
+              "height": null,
+              "diameter": 8.0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "feat_extrusion",
+      "name": "Plate",
+      "suppressed": false,
+      "placement": {
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation_deg": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "relative_to": null
+      },
+      "targets": [],
+      "ai_context": {
+        "original_intent": null,
+        "assumptions": []
+      },
+      "kind": "extrude",
+      "operation": "add",
+      "parameters": {
+        "target_feature": "feat_profile",
+        "amount": 12.0,
+        "taper": 0.0,
+        "twist": 0.0
+      }
+    }
+  ],
+  "assembly": null,
+  "surface_references": {}
+}

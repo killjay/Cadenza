@@ -42,7 +42,7 @@ def test_revolve_version_roundtrip_and_legacy_wire_shape():
     assert parse_server_message(dump_message(response)) == response
     legacy = CapabilitiesResponse(message_id="q", session_id="s", features=feature_capabilities())
     assert "revolve" not in legacy.model_dump(mode="json")
-    for bad in [True, "2", 2.0, 3]:
+    for bad in [True, "2", 2.0, 4]:
         with pytest.raises(ValidationError):
             CapabilitiesRequest.model_validate(dict(message_id="q", version=bad))
     for version, revolve in [(1, RevolveCapability()), (2, None)]:

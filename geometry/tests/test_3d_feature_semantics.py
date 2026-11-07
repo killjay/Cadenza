@@ -138,22 +138,37 @@ def test_circular_radius_compatibility_and_explicit_seed_driver():
 
 
 @pytest.mark.parametrize("kind,dimension", [("edge_fillet", "radius"), ("edge_chamfer", "width")])
-def test_selected_edge_operation_crosses_shared_contract(kind, dimension):
+def test_legacy_coordinate_selector_is_not_a_selected_edge_contract(kind, dimension):
     raw = {"features": [
         {"id": "feat_stock", "kind": "box", "parameters": {"length": 20, "width": 20, "height": 20}},
         {"id": "feat_finish", "kind": kind, "operation": "modify", "parameters": {dimension: 1, "edge_selectors": [[10, 10, 10]]}}
     ]}
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        Ledger.model_validate(raw)
+
+
+@pytest.mark.parametrize("modifier", ["fillet", "chamfer"])
+def test_selected_line_fillet_crosses_shared_contract(modifier):
+    from cadenza_geometry.edge_references import native_candidates
+    raw = {"features": [{"id":"feat_stock","kind":"box","parameters":{"length":20,"width":20,"height":20}}]}
+    ledger = Ledger.model_validate(raw); plan = resolve(ledger)
+    assert isinstance(plan, BuildPlan)
+    reference, _, _ = native_candidates(plan,build_solid(plan))[0]
+    raw["features"].append({"id":"feat_finish","kind":modifier,"operation":"modify",
+        "parameters":{"radius" if modifier == "fillet" else "width":1,"edge":reference.model_dump(mode="json")}})
     shape = build(raw)
-    assert shape.is_valid and 0 < volume(shape) < 8000
+    assert volume(shape)==pytest.approx(8000-((1-math.pi/4) if modifier == "fillet" else .5)*20)
 
 
-def test_open_shell_selector_crosses_shared_contract():
-    shape = build({"features": [
-        {"id": "feat_stock", "kind": "box", "parameters": {"length": 20, "width": 20, "height": 20}},
-        {"id": "feat_shell", "kind": "shell", "operation": "modify", "parameters": {"thickness": -2, "open_faces": [[0, 0, 20]]}}
-    ]})
-    assert shape.is_valid
-    assert volume(shape) == pytest.approx(8000 - 16 * 16 * 18)
+def test_legacy_open_shell_points_are_not_a_supported_document_encoding():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        build({"features": [
+            {"id": "feat_stock", "kind": "box", "parameters": {"length": 20, "width": 20, "height": 20}},
+            {"id": "feat_shell", "kind": "shell", "operation": "modify", "parameters": {"thickness": -2, "open_faces": [[0, 0, 20]]}}
+        ]})
+    # New source-relative hollow success cases live in test_hollowing.py.
 
 
 @pytest.mark.parametrize("kind,dimension", [("edge_fillet", "radius"), ("edge_chamfer", "width")])

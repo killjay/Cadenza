@@ -272,10 +272,46 @@ def build_solid(plan: BuildPlan) -> Shape:
     solid: Shape | None = None
 
     built_shapes: dict[str, Shape] = {}
+    modifier_evidence = []
 
     for f in plan.features:
         loc: Location = feature_location(f, plan)
         try:
+            if f.kind == "hollow":
+                from dataclasses import replace
+                from cadenza_geometry.hollowing import apply_hollow, verify_hollow
+                if solid is None:
+                    raise ValueError("Hollowing requires an input solid")
+                try:
+                    solid = apply_hollow(replace(plan, features=plan.features[:f.index]), solid, f.p)
+                    verify_hollow(replace(plan, features=plan.features[:f.index+1]), solid)
+                except ValueError as exc:
+                    raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, str(exc), f.id) from exc
+                built_shapes[f.id] = solid
+                continue
+            if f.kind in ("hollow_floor_hole", "hollow_floor_boss", "hollow_post_bore"):
+                from dataclasses import replace
+                from cadenza_geometry.hollow_details import apply_floor_hole, apply_floor_boss, apply_post_bore
+                if solid is None:
+                    raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, "Floor holes require a hollow part", f.id)
+                try:
+                    solid = (apply_post_bore if f.kind == "hollow_post_bore" else apply_floor_boss if f.kind == "hollow_floor_boss" else apply_floor_hole)(replace(plan, features=plan.features[:f.index+1]), solid)
+                except ValueError as exc:
+                    raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, str(exc), f.id) from exc
+                built_shapes[f.id] = solid
+                continue
+            if f.kind in ("fillet", "chamfer"):
+                from dataclasses import replace
+                from cadenza_geometry.edge_modifiers import apply_fillet, apply_chamfer
+                if solid is None:
+                    raise ValueError("An edge modifier requires an input solid")
+                try:
+                    apply_modifier = apply_fillet if f.kind == "fillet" else apply_chamfer
+                    solid = apply_modifier(replace(plan, features=plan.features[:f.index]), solid, f.p, evidence=modifier_evidence)
+                except ValueError as exc:
+                    raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, str(exc), f.id) from exc
+                built_shapes[f.id] = solid
+                continue
             if f.kind in ("linear_pattern", "circular_pattern"):
                 target_id = f.p["target_feature"]
                 if target_id not in built_shapes:
@@ -308,6 +344,8 @@ def build_solid(plan: BuildPlan) -> Shape:
                 if f.kind == "shell":
                     t = f.p["thickness"]
                     open_faces = f.p.get("open_faces", [])
+                    if any(isinstance(face, str) for face in open_faces):
+                        raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, "Legacy shell opening strings are unsupported. Recreate this operation using Hollow part and an explicit opening.", f.id)
                     openings = []
                     for pt in open_faces:
                         openings.append(solid.faces().sort_by_distance(tuple(pt))[0])
@@ -413,6 +451,24 @@ def build_solid(plan: BuildPlan) -> Shape:
             f"The final part is a multi-body assembly containing {lumps} disconnected pieces. This is officially supported."
         )
 
+    if any(f.kind == "hollow" for f in plan.features):
+        from cadenza_geometry.hollowing import verify_hollow
+        try:
+            verify_hollow(plan, solid)
+        except ValueError as exc:
+            raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, str(exc)) from exc
+    if modifier_evidence:
+        from cadenza_geometry.edge_modifiers import verify_preserved_faces
+        try:
+            verify_preserved_faces(modifier_evidence, solid)
+            if any(f.kind in ("fillet", "chamfer") and f.p["edge"]["version"] == 4 for f in plan.features):
+                from cadenza_geometry.revolve_edge_verification import verify_revolve_segments
+                verify_revolve_segments(plan, solid)
+            if any(f.kind in ("fillet", "chamfer") and f.p["edge"]["version"] == 3 for f in plan.features):
+                from cadenza_geometry.profile_edge_verification import verify_profile_openings
+                verify_profile_openings(plan, solid)
+        except ValueError as exc:
+            raise GeometryError(GeometryErrorCode.INVALID_PARAMETER, str(exc)) from exc
     return solid
 
 

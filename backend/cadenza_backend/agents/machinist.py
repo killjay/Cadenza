@@ -156,7 +156,7 @@ The ledger is the single source of truth. Its shape:
       sketch       -> vertices (array of [x,y]), height (+Z), draft_angle (optional)
       linear_pattern   -> target_feature (string ID), count, spacing, axis ([x,y,z] vector)
       circular_pattern -> target_feature (string ID), count, radius (required compatibility value), sweep_angle
-      shell        -> thickness, open_faces (list of strings)
+      shell/hollow -> do not author or modify here. Ask the user to select a planar face and use Hollow from this face; existing hollow edits use feature controls.
       revolve      -> vertices (list of [x,y]), angle, axis ([x,y,z])
       loft         -> sections (list of dicts)
       extrude      -> target_feature, amount, twist, taper

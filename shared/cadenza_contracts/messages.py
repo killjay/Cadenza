@@ -43,8 +43,15 @@ from cadenza_contracts.assembly_commands import AssemblyCommand, AssemblyCapabil
 from cadenza_contracts.assembly_commands import (AssemblyPromptTarget, ComponentId, StrictModel,
     AssemblyPromptCapabilitiesRequest, AssemblyPromptCapabilitiesResponse)
 from cadenza_contracts.part_commands import (PartRequest, PartCreate, PartRename, PartViewRequest, PartViewReady,
-    PartCapabilitiesRequest, PartCapabilitiesResponse, PartCapabilitiesV2Response, CreationVersion, OccurrencePath, RigidMatrix)
+    PartCapabilitiesRequest, PartCapabilitiesResponse, PartCapabilitiesV2Response, PartCapabilitiesV3Response, CreationVersion, OccurrencePath, RigidMatrix)
 from cadenza_contracts.design_commands import DesignCommand
+from cadenza_contracts.multipart_commands import (MultipartCreate, MultipartCancel, MultipartCapabilitiesRequest,
+    MultipartCapabilitiesResponse, MultipartStatus, MultipartPlanRequest, MultipartPlanDecision, MultipartPlanRevise,
+    MultipartPromptCapabilitiesRequest, MultipartPromptCapabilitiesResponse, MultipartPlanResponse, MultipartPlanningStatus)
+from cadenza_contracts.edge_reference import AnyEdgeReference
+from cadenza_contracts.hollowing import PostBoreTarget, PostBoreCapabilitiesRequest, PostBoreCapabilitiesResponse, HollowBossTarget, HollowBossCapabilitiesRequest, HollowBossCapabilitiesResponse, HollowOpeningReference, HollowCapabilitiesRequest, HollowCapabilitiesResponse, HollowFloorTarget, HollowHoleCapabilitiesRequest, HollowHoleCapabilitiesResponse
+from cadenza_contracts.edge_modifiers import EdgeCapabilitiesRequest, EdgeCapabilitiesResponse, EdgeCandidatesRequest, EdgeCandidatesResponse
+from cadenza_contracts.edge_modifiers import ChamferCapabilitiesRequest, ChamferCapabilitiesResponse
 from cadenza_contracts.feature_capabilities import CapabilitiesRequest, CapabilitiesResponse
 from cadenza_contracts.feature_capabilities import PatternCapabilitiesRequest, PatternCapabilitiesResponse
 from cadenza_contracts.gear_authoring import GearCapabilitiesRequest, GearCapabilitiesResponse
@@ -167,6 +174,22 @@ class InlineImage(_Msg):
         return base64.b64decode(self.data, validate=True)
 
 
+class MultipartPrompt(MultipartPlanRequest):
+    type: Literal["design.multipart.prompt"] = "design.multipart.prompt"
+    mode: Literal["initialize", "add_group"]
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    images: list[InlineImage] = Field(default_factory=list, max_length=MAX_IMAGES)
+    reply_to: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def valid_turn(self):
+        if not self.prompt.strip():
+            raise ValueError("Describe the intended parts and placements")
+        if self.reply_to and self.images:
+            raise ValueError("Discard and start again to change reference images")
+        return self
+
+
 class UserPrompt(_Msg):
     """The one message that drives everything. `target` present => Point & Speak."""
 
@@ -225,10 +248,28 @@ class DesignPrompt(_Msg):
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
     images: list[InlineImage] = Field(default_factory=list, max_length=MAX_IMAGES)
     face: SourceFaceContext | None = None
+    edge: AnyEdgeReference | None = None
+    edge_operation: Literal["fillet", "chamfer"] | None = None
+    hollow_opening: HollowOpeningReference | None = None
+    hollow_floor_target: HollowFloorTarget | None = None
+    post_bore_target: PostBoreTarget | None = None
+    hollow_boss_target: HollowBossTarget | None = None
     edit_context: SourceEditContext | None = None
 
     @model_validator(mode="after")
     def face_target(self):
+        if self.post_bore_target and (self.hollow_boss_target or self.hollow_floor_target or self.hollow_opening or self.feature_id or self.face or self.edge or self.edge_operation):
+            raise ValueError("Choose one post-bore owner or one existing feature")
+        if self.hollow_boss_target and (self.hollow_floor_target or self.hollow_opening or self.feature_id or self.face or self.edge or self.edge_operation):
+            raise ValueError("Choose one mounting-post owner or one existing feature")
+        if self.hollow_floor_target and (self.hollow_opening or self.feature_id or self.face or self.edge or self.edge_operation):
+            raise ValueError("Choose one floor-hole owner or one existing feature")
+        if self.hollow_opening and (self.feature_id or self.face or self.edge or self.edge_operation):
+            raise ValueError("Choose one hollow opening or one existing feature")
+        if self.edge_operation is not None and self.edge is None:
+            raise ValueError("An edge operation requires a new edge target")
+        if self.edge and (self.face or self.feature_id):
+            raise ValueError("Select one new edge or one existing feature, not both")
         if (self.face and self.edit_context and self.face.component_path is not None
                 and self.edit_context.component_path is not None
                 and self.face.component_path != self.edit_context.component_path):
@@ -385,6 +426,8 @@ class ClientLog(_Msg):
 
 ClientMessage = Annotated[
     Union[
+        MultipartCreate, MultipartCancel, MultipartCapabilitiesRequest,
+        MultipartPrompt, MultipartPlanDecision, MultipartPlanRevise, MultipartPromptCapabilitiesRequest,
         AssemblyCommand, AssemblyCapabilitiesRequest, AssemblyPrompt, AssemblyPromptCapabilitiesRequest,
         PartCreate, PartRename, PartPrompt, PartViewRequest, PartCapabilitiesRequest,
         ClientHello,
@@ -407,6 +450,13 @@ ClientMessage = Annotated[
         DraftPrompt,
         DraftProposalDecision,
         DesignCommand,
+        HollowCapabilitiesRequest,
+        PostBoreCapabilitiesRequest,
+        HollowBossCapabilitiesRequest,
+        HollowHoleCapabilitiesRequest,
+        EdgeCapabilitiesRequest,
+        ChamferCapabilitiesRequest,
+        EdgeCandidatesRequest,
         CapabilitiesRequest,
         PatternCapabilitiesRequest,
         GearCapabilitiesRequest,
@@ -622,12 +672,21 @@ class Pong(_Msg):
 
 ServerMessage = Annotated[
     Union[
+        MultipartCapabilitiesResponse, MultipartStatus,
+        MultipartPromptCapabilitiesResponse, MultipartPlanResponse, MultipartPlanningStatus,
         AssemblyCapabilitiesResponse, AssemblyPromptCapabilitiesResponse,
-        PartViewReady, Annotated[Union[PartCapabilitiesResponse, PartCapabilitiesV2Response], Field(discriminator="version")],
+        PartViewReady, Annotated[Union[PartCapabilitiesResponse, PartCapabilitiesV2Response, PartCapabilitiesV3Response], Field(discriminator="version")],
         SessionReady,
         CapabilitiesResponse,
         PatternCapabilitiesResponse,
         GearCapabilitiesResponse,
+        HollowCapabilitiesResponse,
+        PostBoreCapabilitiesResponse,
+        HollowBossCapabilitiesResponse,
+        HollowHoleCapabilitiesResponse,
+        EdgeCapabilitiesResponse,
+        ChamferCapabilitiesResponse,
+        EdgeCandidatesResponse,
         PromptCapabilitiesResponse,
         AgentStatus,
         AgentMessage,
@@ -712,10 +771,13 @@ def decode_blob_frame(frame: bytes) -> tuple[BlobHeader, bytes]:
 
 
 __all__ = [
+    "MultipartCreate", "MultipartCancel", "MultipartCapabilitiesRequest", "MultipartCapabilitiesResponse", "MultipartStatus",
+    "MultipartPrompt", "MultipartPlanDecision", "MultipartPlanRevise", "MultipartPromptCapabilitiesRequest", "MultipartPromptCapabilitiesResponse",
+    "MultipartPlanResponse", "MultipartPlanningStatus",
     "AssemblyCommand", "AssemblyCapabilitiesRequest", "AssemblyCapabilitiesResponse",
     "AssemblyPrompt", "AssemblyPromptCapabilitiesRequest", "AssemblyPromptCapabilitiesResponse",
     "PartCreate", "PartRename", "PartPrompt", "PartViewRequest", "PartViewReady",
-    "PartCapabilitiesRequest", "PartCapabilitiesResponse",
+    "PartCapabilitiesRequest", "PartCapabilitiesResponse", "PartCapabilitiesV2Response", "PartCapabilitiesV3Response",
     "PROTOCOL_VERSION",
     "Target",
     "Ray",

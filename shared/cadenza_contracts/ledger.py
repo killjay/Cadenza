@@ -26,6 +26,9 @@ from cadenza_contracts.ids import new_project_id
 from cadenza_contracts.surface_reference import ReferenceId, SurfaceReference
 from cadenza_contracts.parameters import Relationships, materialize
 from cadenza_contracts.profiles import ProfileParameters
+from cadenza_contracts.hollowing import HollowParameters, HollowFloorHoleParameters, HollowFloorBossParameters, HollowPostBoreParameters
+from cadenza_contracts.revolve import CornerId
+from cadenza_contracts.edge_reference import FilletParameters, ChamferParameters
 
 SCHEMA_VERSION = 1
 MAX_FEATURES = 64
@@ -276,6 +279,21 @@ class ShellParameters(_Model):
 
 class RevolveParameters(_Model):
     vertices: list[Vec2] = Field(min_length=3)
+    corner_ids: list[CornerId] | None = Field(default=None, min_length=3, max_length=64)
+
+    @model_validator(mode="after")
+    def corner_identity(self):
+        if self.corner_ids is not None and (len(self.corner_ids) != len(self.vertices)
+                or len(set(self.corner_ids)) != len(self.corner_ids)):
+            raise ValueError("Revolve corners require one unique identity per vertex")
+        return self
+
+    @model_serializer(mode="wrap")
+    def legacy_shape(self, handler):
+        result = handler(self)
+        if self.corner_ids is None:
+            result.pop("corner_ids", None)
+        return result
     angle: float = 360.0
     axis: Vec3 = Field(default_factory=lambda: [0.0, 1.0, 0.0])
 
@@ -355,6 +373,30 @@ class EdgeFilletFeature(_FeatureBase):
     parameters: EdgeFilletParameters
 
 
+class FilletFeature(_FeatureBase):
+    kind: Literal["fillet"] = "fillet"
+    operation: Literal["modify"] = "modify"
+    parameters: FilletParameters
+
+    @model_validator(mode="after")
+    def input_solid_operation(self):
+        if self.targets or self.placement.relative_to or any(self.placement.origin) or any(self.placement.rotation_deg):
+            raise ValueError("A fillet modifies its input solid and has no independent placement or coordinate targets")
+        return self
+
+
+class ChamferFeature(_FeatureBase):
+    kind: Literal["chamfer"] = "chamfer"
+    operation: Literal["modify"] = "modify"
+    parameters: ChamferParameters
+
+    @model_validator(mode="after")
+    def input_solid_operation(self):
+        if self.targets or self.placement.relative_to or any(self.placement.origin) or any(self.placement.rotation_deg):
+            raise ValueError("A chamfer modifies its input solid and has no independent placement or coordinate targets")
+        return self
+
+
 class EdgeChamferFeature(_FeatureBase):
     kind: Literal["edge_chamfer"] = "edge_chamfer"
     operation: Literal["add", "subtract"] = "subtract"
@@ -397,6 +439,54 @@ class FastenerFeature(_FeatureBase):
     parameters: FastenerParameters
 
 
+class HollowFeature(_FeatureBase):
+    kind: Literal["hollow"] = "hollow"
+    operation: Literal["modify"] = "modify"
+    parameters: HollowParameters
+
+    @model_validator(mode="after")
+    def source_placement_only(self):
+        if self.targets or self.placement.relative_to or any(self.placement.origin) or any(self.placement.rotation_deg):
+            raise ValueError("Hollowing uses its source placement and cannot have targets")
+        return self
+
+
+class HollowFloorHoleFeature(_FeatureBase):
+    kind: Literal["hollow_floor_hole"] = "hollow_floor_hole"
+    operation: Literal["subtract"] = "subtract"
+    parameters: HollowFloorHoleParameters
+
+    @model_validator(mode="after")
+    def owner_placement_only(self):
+        if self.targets or self.placement.relative_to or any(self.placement.origin) or any(self.placement.rotation_deg):
+            raise ValueError("Floor holes use their Hollow owner frame and cannot have placement or targets")
+        return self
+
+
+class HollowPostBoreFeature(_FeatureBase):
+    kind: Literal["hollow_post_bore"] = "hollow_post_bore"
+    operation: Literal["subtract"] = "subtract"
+    parameters: HollowPostBoreParameters
+
+    @model_validator(mode="after")
+    def owner_placement_only(self):
+        if self.targets or self.placement.relative_to or any(self.placement.origin) or any(self.placement.rotation_deg):
+            raise ValueError("Post bores use their post frame and cannot have placement or targets")
+        return self
+
+
+class HollowFloorBossFeature(_FeatureBase):
+    kind: Literal["hollow_floor_boss"] = "hollow_floor_boss"
+    operation: Literal["add"] = "add"
+    parameters: HollowFloorBossParameters
+
+    @model_validator(mode="after")
+    def owner_placement_only(self):
+        if self.targets or self.placement.relative_to or any(self.placement.origin) or any(self.placement.rotation_deg):
+            raise ValueError("Mounting posts use their Hollow owner frame and cannot have placement or targets")
+        return self
+
+
 class ShellFeature(_FeatureBase):
     kind: Literal["shell"] = "shell"
     operation: Literal["modify"] = "modify"
@@ -431,6 +521,8 @@ Feature = Annotated[
         SphereFeature,
         TorusFeature,
         EdgeFilletFeature,
+        FilletFeature,
+        ChamferFeature,
         EdgeChamferFeature,
         SketchFeature,
         ProfileFeature,
@@ -439,6 +531,10 @@ Feature = Annotated[
         ThreadedHoleFeature,
         FastenerFeature,
         ShellFeature,
+        HollowFeature,
+        HollowPostBoreFeature,
+        HollowFloorBossFeature,
+        HollowFloorHoleFeature,
         RevolveFeature,
         ExtrudeFeature,
         LoftFeature,
@@ -446,7 +542,7 @@ Feature = Annotated[
     Field(discriminator="kind"),
 ]
 
-FEATURE_KINDS = ("box", "cylinder", "hole", "gear", "cone", "sphere", "torus", "edge_fillet", "edge_chamfer", "sketch", "profile", "linear_pattern", "circular_pattern", "threaded_hole", "fastener", "shell", "revolve", "extrude", "loft")
+FEATURE_KINDS = ("hollow_post_bore", "hollow_floor_boss", "hollow_floor_hole", "hollow", "fillet", "chamfer", "box", "cylinder", "hole", "gear", "cone", "sphere", "torus", "edge_fillet", "edge_chamfer", "sketch", "profile", "linear_pattern", "circular_pattern", "threaded_hole", "fastener", "shell", "revolve", "extrude", "loft")
 
 # --------------------------------------------------------------------------- #
 # the ledger
