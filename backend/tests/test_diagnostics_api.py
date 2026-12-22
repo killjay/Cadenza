@@ -6,7 +6,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from cadenza_backend import diagnostics as d, diagnostics_api as api
+from cadenza_backend.diagnostics import diagnostics as d
+from cadenza_backend.diagnostics import diagnostics_api as api
 
 
 @pytest.fixture

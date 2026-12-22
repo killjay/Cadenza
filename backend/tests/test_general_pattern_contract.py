@@ -12,18 +12,19 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from cadenza_backend import graph, orchestrator
-from cadenza_backend.agents.draftsman import draftsman_system, run_draftsman
-from cadenza_backend.agents.machinist import MACHINIST_SYSTEM
-from cadenza_backend.agents.model_client import ModelClient
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.session import LedgerStore, Session
+from cadenza_backend.orchestration import graph
+from cadenza_backend.orchestration import orchestrator
+from cadenza_backend.agents.draftsman.draftsman_client import draftsman_system, run_draftsman
+from cadenza_backend.agents.machinist.machinist_client import MACHINIST_SYSTEM
+from cadenza_backend.agents.runtime.model_client import ModelClient
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.state.session import LedgerStore, Session
 from cadenza_contracts.errors import CadenzaError, ErrorCode
 from cadenza_contracts.ledger import CircularPatternFeature, CircularPatternParameters, Ledger
 from cadenza_contracts.messages import DesignPrompt, PreviewDecision
 from cadenza_contracts.patch import PatchOp
-from cadenza_backend.design import stage_operations
+from cadenza_backend.design.design import stage_operations
 
 
 PROMPT = "Pattern the 6 mm hole at X=30, Y=0: six total around Z through 0,0 over 360 degrees. Preserve the 12 mm centre hole."

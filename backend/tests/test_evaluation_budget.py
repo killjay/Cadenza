@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from cadenza_backend.evaluation_budget import AnthropicBudget, Budget, EvaluationLimit
-from cadenza_backend.agents.model_client import ModelClient
-from cadenza_backend.sketch_evaluation import Budget as SketchBudget
+from cadenza_backend.evaluation.evaluation_budget import AnthropicBudget, Budget, EvaluationLimit
+from cadenza_backend.agents.runtime.model_client import ModelClient
+from cadenza_backend.evaluation.sketch_evaluation import Budget as SketchBudget
 
 
 def test_existing_sketch_import_is_compatible():

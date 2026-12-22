@@ -4,8 +4,12 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
 
-from cadenza_backend.agents import assembler, assembly_intents, design_intents, draftsman, machinist
-from cadenza_backend.agents.model_client import ModelClient
+from cadenza_backend.agents.assembler import assembler_client as assembler
+from cadenza_backend.agents.assembly_editor import assembly_editor_client as assembly_intents
+from cadenza_backend.agents.runtime import design_intents
+from cadenza_backend.agents.draftsman import draftsman_client as draftsman
+from cadenza_backend.agents.machinist import machinist_client as machinist
+from cadenza_backend.agents.runtime.model_client import ModelClient
 
 
 def test_explanations_describe_proposals_without_changing_machine_fields():

@@ -8,12 +8,12 @@ import pytest
 from pydantic import ValidationError
 from fastapi.testclient import TestClient
 
-from cadenza_backend import design_prompts as prompts
-from cadenza_backend.agents import design_intents as intents
+from cadenza_backend.design import design_prompts as prompts
+from cadenza_backend.agents.runtime import design_intents as intents
 from cadenza_backend.app import app
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.edit_preview import changes_between, decide_preview
-from cadenza_backend.session import Session, LedgerStore, registry
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.edit_preview import changes_between, decide_preview
+from cadenza_backend.state.session import Session, LedgerStore, registry
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.messages import DesignPrompt, PreviewDecision
@@ -87,7 +87,7 @@ def client_for(raw):
 
 @pytest.mark.parametrize("invalid", [False, True])
 def test_assumptions_preview_apply_and_invalid_state_preservation(plate_ledger, invalid):
-    from cadenza_backend.design_evaluation import state
+    from cadenza_backend.evaluation.design_evaluation import state
     session = session_for(plate_ledger); before = state(session)
     req = request(session)
     raw = proposal([dict(op="set_dimension", feature_id=req.feature_id, parameter="height", value=15)])

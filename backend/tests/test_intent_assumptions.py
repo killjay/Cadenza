@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend.agents import assembly_intents, design_intents
+from cadenza_backend.agents.assembly_editor import assembly_editor_client as assembly_intents
+from cadenza_backend.agents.runtime import design_intents
 from cadenza_contracts.ledger import Assumption, Ledger
 
 CAPTURED = Path(__file__).parent / "fixtures/assembly_assumption_response.json"

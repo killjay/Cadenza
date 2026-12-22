@@ -35,7 +35,7 @@ section{margin-top:64px;scroll-margin-top:28px}.section-top{display:flex;gap:13p
     <a href="#boundaries">06 · Current boundaries</a>
     <a href="#testing">07 · Your testing checklist</a>
   </nav>
-  <p class="side-note">A walkthrough of the current implementation.<br>Reviewed 18 October 2026.<br><br>Example prompts are suggested tests, not evidence that those exact prompts have passed live AI evaluation.</p>
+  <p class="side-note">A walkthrough of the current implementation.<br>Reviewed 4 December 2026.<br><br>Example prompts are suggested tests, not evidence that those exact prompts have passed live AI evaluation.</p>
   <button class="print" type="button" onclick="window.print()">Print / save as PDF</button>
 </aside>
 <main id="main">
@@ -50,28 +50,41 @@ section{margin-top:64px;scroll-margin-top:28px}.section-top{display:flex;gap:13p
 
 <section id="review-start" aria-labelledby="review-title">
   <div class="section-top"><span class="number">Alpha</span><h2 id="review-title">Initial product review</h2></div>
-  <p>This guide describes the frozen review checkpoint through planar face attachments (3B). <strong>Make independent is planned and is not part of this checkpoint.</strong> Test the same commit throughout a review; development can continue separately.</p>
-  <div class="grid two"><div class="card"><strong>Ready to exercise</strong><p>Single parts, separate sources, assembly placement, numeric and targeted prompt edits, source face picking, faded context, supported face attachments, Preview/Apply/Cancel, history and Save/Open.</p></div><div class="card"><strong>Still under evaluation</strong><p>AI interpretation, image accuracy, cold-start performance and user comfort. Selected-edge fillet/chamfer and shell workflows have known gaps. General motion, closed-loop mates and arbitrary complex machines are not supported guarantees.</p></div></div>
-  <p>Recorded checks: 373 broader Python regressions, 46 overlapping focused cases, 109 frontend tests, production build and five grouped native browser checks passed. This is scoped evidence, not a promise that every prompt or CAD operation works.</p>
+  <p>Updated 4 December 2026 for direct separate-part previews, inline clarification choices and the MotorFlange live-failure corrections. Assistant now targets the active part for follow-up edits, shows &ldquo;Editing [part name]&rdquo;, and stays open after Apply. Startup waits for capabilities; invalid AI replies show recovery guidance and a request ID. Through holes stay through when stock thickness changes. These corrections have offline automated verification; a fresh live AI retest remains pending. Live pilot evidence remains dated through 19 November; the practical human test pack is still available below. Record <code>git rev-parse HEAD</code> and any local changes before testing. Keep the same review copy while development continues separately.</p>
+  <div class="grid two"><div class="card"><strong>Ready to exercise</strong><p>Single parts, separate sources, patterns, supported revolves and spur gears, hollow stock and its supported floor details, selected-edge finishing, shared or independent assembly parts, numeric and targeted prompt edits, face picking, faded context, supported rigid face attachments, Preview/Apply/Cancel, history and Save/Open.</p></div><div class="card"><strong>Still under evaluation</strong><p>Broader AI and image accuracy, cold-start reliability, user comfort and a clean installation on another machine. Representative live journeys have passed; independent human review remains pending. Hollowing, finishing and mating support specific displayed controls and references. General motion, gear engagement, arbitrary-face mates, closed loops and arbitrary complex machines are not supported guarantees.</p></div></div>
+  <p>Use <strong>Make independent</strong> to edit only one occurrence while retaining its original source. A shared-source edit affects all occurrences using that source. Face attachments recheck their supported finite contact; a placement-only assembly does not acquire mates automatically.</p>
+  <h3>Review a multipart proposal before building</h3>
+  <p>Choose <strong>Create parts &amp; assembly</strong> in an empty project, or <strong>Add a group with AI</strong> in an existing assembly. Answer any clarification, review source recipes and instance placements in the Plan tab, and optionally validate numerical changes without another AI call. <strong>Generate preview</strong> builds the reviewed plan; <strong>Apply changes</strong> is a separate acceptance decision. Changing the project or reconnecting can invalidate an old plan.</p>
+  <h3>Reproducible offline acceptance</h3>
+  <p>The separate V1 acceptance pack exercises fifteen authored variants across patterned plates, stepped turned parts, enclosures, attached fixtures and static drivetrain displays. It compares complete design state and independently reimports STEP geometry. Run <code>.venv/Scripts/python.exe -m cadenza_backend.three_d_acceptance --output project_details/v1-review</code> from the repository root, using a new output directory, then open its <code>report.html</code>. See <a href="../RUNNING.md">the local setup and evaluation instructions</a>.</p>
+  <p>The V1 report records offline evidence separately from human and second-environment reviews. Live AI evidence is recorded in separate V2 studies, summarized below. Scripted responses make this command free of inference charges; they do not prove that a live model understands the same prompt or image. Historical test counts are not a current release certificate.</p>
+  <h3>What the live pilot has established</h3>
+  <div class="table-wrap"><table><thead><tr><th>Historical run</th><th>Recorded result</th><th>Remaining limit</th></tr></thead><tbody>
+    <tr><td>18 November</td><td>Turned-part / revolve journey passed. Plate clarification and enclosure startup exposed failures.</td><td>The original study was stopped; its failures remain recorded.</td></tr>
+    <tr><td>19 November, corrected trial</td><td>Patterned plate, enclosure, independent-source editing and dimensioned-image journeys passed.</td><td>Drivetrain clarification exceeded a text limit; the ambiguous-image case was not run in this trial.</td></tr>
+    <tr><td>19 November, follow-up retest</td><td>After the clarification fix, the nine-action drivetrain journey passed. The ambiguous-image case correctly requested clarification.</td><td>Static placements do not establish gear engagement or motion.</td></tr>
+  </tbody></table></div>
+  <p>These are bounded historical results across different code snapshots, not one complete run of every case against today's checkout. Human assessment of the results remains pending. The conversation update was checked with mocked AI responses, native CAD builds and browser tests. No new paid AI evaluation was run for that update.</p>
+  <p>For independent review, start with the <a href="real_world_human_testing.html">18-case practical engineering pack</a>: a motor adapter flange, electronics housing with PCB and lid, and a sensor stand. These use different prompts, dimensions and layouts from the local trials. Their CAD/AI scenarios remain <strong>NOT_RUN</strong>; only the guide, drawings and result files have been checked.</p>
   <h3>Run your own interactive copy</h3>
   <p>Use a separate checkout for human testing. Keep it at the review commit while implementation continues in the development folder. Both backend and frontend are required. In Windows PowerShell, from the repository root:</p>
   <pre class="tree">git rev-parse HEAD
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ./shared -e ./geometry -e ./backend
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # Edit .env locally; never send API keys with feedback.
 cd web
 npm ci
 cd ..
 .\.venv\Scripts\python.exe -m uvicorn cadenza_backend.app:app --port 8000</pre>
   <p>In a second terminal, enter <code>web</code> and run <code>npm run dev</code>. Open the URL Vite prints, normally <code>http://localhost:5173</code>. Use Node 22.12+ or compatible 24.x. The combined Python environment must contain all three packages.</p>
-  <p>Check <code>http://localhost:8000/health</code> reports real build123d geometry, then actually create a small numeric box: health alone does not prove the native worker can start. Missing AI configuration blocks prompts, but numeric controls can still be tested. Restart the backend after changing provider settings. Save before restarting.</p>
+  <p>Check <code>http://localhost:8000/health</code> reports real build123d geometry, then actually create a small numeric box: health alone does not prove the native worker can start. Missing AI configuration blocks prompts, but numeric controls can still be tested. Restart the backend after changing provider settings or loading this backend update, and refresh the browser. Save before restarting.</p>
   <div class="banner warning"><p>Ordinary UI prompts incur provider usage; the evaluator's spending controls do not cap them. If an operation times out, retain diagnostics and accepted-state screenshots instead of treating the timeout as a successful build. A completely fresh dependency installation on another machine still needs its own smoke check.</p></div>
 </section>
 
 <section id="foundation" aria-labelledby="foundation-title">
   <div class="section-top"><span class="number">01</span><h2 id="foundation-title">What your project contains</h2></div>
-  <p>The model tree, Properties and Assistant have separate roles. Assistant history scrolls independently. Click the active part View control again to return to the whole assembly; selecting another part switches directly. Surrounding assembly geometry is faded and is not a face-picking target.</p>
+  <p>The model tree, Properties and Assistant have separate roles. Assistant history scrolls independently. Click a part name in Parts workspace to view that source. Click the selected name again to return to the whole assembly; selecting another part switches directly. When assembly context is shown around the selected source, it is faded and is not a face-picking target.</p>
   <p>A model is more than the shape on screen. CADenza keeps an editable description of how the design is constructed, then generates geometry from that description.</p>
   <div class="grid">
     <div class="card"><div class="label">Operation</div><strong>Feature</strong><p>A block, hole, extrusion or pattern inside a part. A feature has its own parameters and identity.</p></div>
@@ -107,6 +120,13 @@ cd ..
     <div class="card"><div class="label">Browser</div><strong>Controls and visual feedback</strong><p>React manages the UI; Three.js displays the model. A separate browser CAD worker supports STEP inspection and picking.</p></div>
     <div class="card"><div class="label">Backend</div><strong>Design authority and native geometry</strong><p>Python manages sessions, AI requests, validation and acceptance. Reused build123d/OCCT worker processes generate the CAD geometry. Explicit project saves use SQLite.</p></div>
   </div>
+  <p><strong>Multipart planning adds a review step before building.</strong> Its interpreter proposes supported source recipes and placements. You review or adjust the plan, then choose Generate preview. Planning alone does not create accepted parts; Apply accepts the built candidate.</p>
+  <p><strong>Conversational context:</strong> general chat, new-part creation and targeted part/assembly prompts retain a bounded recent conversation and task record. A reply such as ?option A? includes the original request and matching question. Outstanding work remains context; it does not run automatically. Current geometry and the selected target take precedence over earlier messages. Proposed, applied, cancelled and failed actions are distinguished.</p>
+  <p><strong>Follow-up edits:</strong> after creating and applying MotorFlange, type &ldquo;Make the plate 12 mm thick&rdquo; in the same chat. Assistant resolves one existing feature or a supported addition within the active source; ambiguous targets produce a question. Mixed edits require separate reviewed steps. Shared parts still need explicit shared-edit confirmation. Selecting a part updates this context without leaving Assistant; Properties remains available.</p>
+  <p><strong>Fastener requests:</strong> clarify bolt-through-clearance-hole with nut versus a screw threaded into the part, then one mounting hole versus all patterned holes. Keep the centre bore separate. Actual helical threads remain unsupported; smooth-shank or plain-bore substitutes require explicit permission and are not verified thread engagement.</p>
+  <p><strong>Rejected AI replies:</strong> retry the request or ask for one change at a time. Technical details retain validation reasons when available; the visible request ID connects the failure to diagnostics. Record the session ID too, because request IDs can repeat in different sessions. Rejected responses do not accept a design change and the composer remains usable.</p>
+  <p>Use <strong>New topic</strong> to clear this context while keeping the design and visible transcript. Clarification questions appear inside chat. Choose an offered answer, or choose <strong>Something else…</strong> and type your answer, then select <strong>Continue</strong>. No choice is preselected. When suggested choices would be arbitrary, the question has a text field instead. You can also answer through the normal composer. Answered or outdated questions remain in history with inactive controls; a changed design or target cannot reuse an old answer. Task notes stay collapsed. Context is session-only and clears on reconnect or project reopening; Save does not persist chat memory. Multipart planning and sketch drafts retain their own reply controls. Currently attached images are sent with the request; removed images are not silently restored.</p>
+  <p><strong>Separate-part requests:</strong> ask directly in general chat, for example “Create a separate part named MotorFlange…” followed by its dimensions. A clear request proceeds to a named-part preview without switching controls or repeating the prompt. Missing information is requested in the same conversation. Review the preview and select <strong>Apply</strong> or <strong>Cancel</strong>; answering a question never applies geometry. The explicit <strong>New Part</strong> controls remain available as an alternative. Internal routing may use an initial interpretation and a separate part interpretation; no extra call is made just to generate answer buttons.</p>
   <p><strong>Apply is not Save.</strong> Apply accepts an edit in the running session. Save persists the project. Unsaved sessions do not survive a backend restart. Open rebuilds saved geometry at a fresh accepted revision.</p>
 </section>
 
@@ -123,6 +143,9 @@ cd ..
     <tr><td>Assembler</td><td>Proposes instances and rigid attachments using available parts.</td><td>Model client and accepted source/catalog context.</td></tr>
     <tr><td>Feature editor interpreter</td><td>Handles explicit source additions and pinned-feature edits. Also runs in restricted New Part mode.</td><td>Typed command capabilities; no registered agent tools.</td></tr>
     <tr><td>Assembly editor interpreter</td><td>Handles an explicitly selected assembly, instance or attachment target.</td><td>Typed assembly commands; no registered agent tools.</td></tr>
+    <tr><td>Multipart planner</td><td>Proposes a bounded plan of new sources and instances, or asks for missing dimensions.</td><td>Typed plan schema; no registered agent tools. Separate plan validation and Generate preview services.</td></tr>
+    <tr><td>Hollow and enclosure-detail interpreters</td><td>Interpret supported hollow settings, floor holes, mounting posts and post bores.</td><td>Restricted typed settings; no registered agent tools.</td></tr>
+    <tr><td>Edge and chamfer interpreters</td><td>Interpret supported finishing settings for the selected target.</td><td>Restricted typed settings; no registered agent tools.</td></tr>
     <tr><td>Sketch editor interpreter</td><td>Interprets supported requests against a sketch draft.</td><td>Restricted sketch actions; no registered agent tools.</td></tr>
   </tbody></table></div>
   <p>The targeted part, source and assembly routes permit at most one interpretation request per submission. The general workflow can involve several agent calls and bounded repair attempts. Provider/model choices come from configuration.</p>
@@ -140,7 +163,9 @@ cd ..
   </tbody></table></div>
   <div class="table-wrap"><table><thead><tr><th>Application service</th><th>Connected workflow</th><th>Responsibility</th></tr></thead><tbody>
     <tr><td>Local catalog</td><td>Librarian</td><td>Find available standard-part records.</td></tr>
+    <tr><td>Conversation owner</td><td>General, new-part and targeted feature/assembly chat</td><td>Retain bounded task context and owned replies; record actual decisions. The existing model call supplies intent metadata, without an extra summarization call. This service cannot Apply changes.</td></tr>
     <tr><td>Command compiler</td><td>Targeted AI and direct controls</td><td>Translate supported semantic commands into validated design changes.</td></tr>
+    <tr><td>Multipart plan validation / generation</td><td>Multipart planner and Plan controls</td><td>Validate recipes and placements, then build only on Generate preview. Apply remains a separate decision.</td></tr>
     <tr><td>Native geometry workers</td><td>Build and inspection services</td><td>Construct solids, perform booleans, solve supported attachments, inspect and export.</td></tr>
     <tr><td>Preview / acceptance</td><td>Supported editing routes</td><td>Keep a proposal separate until Apply; reject stale or invalid acceptance.</td></tr>
     <tr><td>Project repository</td><td>Save / Open</td><td>Store editable project documents and history in SQLite.</td></tr>
@@ -150,26 +175,26 @@ cd ..
 
 <section id="scenarios" aria-labelledby="scenarios-title">
   <div class="section-top"><span class="number">05</span><h2 id="scenarios-title">Walk through a design</h2></div>
-  <p>Use these scenarios in order. All dimensions below are millimetres. Suggested prompts exercise the current routes; exact AI output must still be reviewed.</p>
+  <p>These sequential examples explain the workflows; they are not a record of passed tests. All dimensions below are millimetres. For independent evaluation with different, practical examples, use the <a href="real_world_human_testing.html">practical engineering test pack</a>. Review the exact AI output in either case.</p>
 
   <article class="scenario">
     <div class="step">Scenario 1 · Single source</div><h3>Create a mounting plate</h3>
     <p>Open <strong>Parts workspace → New Part</strong>. Name it <strong>Mounting plate</strong>, choose <strong>Create with AI</strong>, then submit:</p>
     <blockquote class="prompt"><p>Create one rectangular plate, 80 mm long along X, 50 mm wide along Y, and 8 mm thick. Centre it in X and Y, with its bottom at Z=0. Add one centred diameter-10 mm through hole opening from the top at Z=8. Use zero rotation.</p></blockquote>
     <p class="route">New Part interpreter → supported creation commands → native build → preview → your decision</p>
-    <p>The interpreter receives an empty creation context. The server assigns identities, validates the proposal and builds the geometry. This route initially supports box, cylinder and hole operations; dependent features can be added after Apply.</p>
-    <div class="check"><strong>Check:</strong> plate dimensions, hole diameter and through-hole behavior. Cancel should leave no accepted new part. Apply should create the source. Choose <strong>View Mounting plate</strong> afterward; Project view may still be empty.</div>
+    <p>The interpreter receives an empty creation context. The server assigns identities, validates the proposal and builds the geometry. Current creation controls offer box, cylinder, supported spur gear and revolve shapes when their capabilities are available. Create with AI can also include supported holes and repeated features in one preview. Further edits can be made after Apply.</p>
+    <div class="check"><strong>Check:</strong> plate dimensions, hole diameter and through-hole behavior. Cancel should leave no accepted new part. Apply should create the source. Click the <strong>Mounting plate</strong> source name afterward; Project view may still be empty.</div>
     <p class="subtext">Typing a creation request into the ordinary Composer without a special target instead uses Architect → Draftsman.</p>
   </article>
 
   <article class="scenario">
     <div class="step">Scenario 2 · Controlled edits</div><h3>Change a dimension, then add a feature</h3>
     <p>Scroll over a numeric field and confirm the value does not change accidentally. Use the visible preview/Apply controls rather than relying on Enter. First change Stock length from <strong>80 to 100</strong> using its numeric control. Preview and Cancel. Repeat and Apply. This uses no AI call.</p>
-    <p>Next select the existing hole feature and choose <strong>Edit with AI</strong>:</p>
+    <p>Keep the part active and type in <strong>Assistant</strong>; check the <strong>Editing [part name]</strong> label. You can also pin the hole with <strong>Properties &rarr; Edit with AI</strong> when you want an explicit target:</p>
     <blockquote class="prompt"><p>Change only this hole’s diameter from 10 mm to 12 mm. Keep it centred and through the plate. Preserve every other feature and dimension.</p></blockquote>
-    <p>To add a feature, choose <strong>Add with AI</strong> on the source:</p>
+    <p>To add a feature, describe it in the same Assistant conversation. <strong>Add with AI</strong> remains an explicit addition-only shortcut:</p>
     <blockquote class="prompt"><p>Add a second diameter-6 mm through hole at source-local X=25, Y=0, opening at Z=8. Preserve the existing hole and stock dimensions.</p></blockquote>
-    <p class="route">Pinned source / feature → Feature editor interpreter → typed commands → preview</p>
+    <p class="route">Active source chat or pinned source / feature → Feature editor interpreter → typed commands → preview</p>
     <div class="check"><strong>Check:</strong> an edit modifies the selected feature; an addition creates a new feature. The original hole remains centred. Other dimensions and features stay unchanged. Try Undo and Redo after Apply.</div>
     <p class="subtext">A face selection followed by a general prompt uses selection resolution and Machinist instead. The chosen UI target is part of your test input.</p>
   </article>
@@ -198,9 +223,11 @@ cd ..
     <div class="table-wrap"><table><thead><tr><th>Your action</th><th>Expected result</th></tr></thead><tbody>
       <tr><td>Move Right standoff X=50 → 55</td><td>Only that occurrence moves.</td></tr>
       <tr><td>Change Standoff source width 20 → 24</td><td>Both occurrences become wider.</td></tr>
+      <tr><td>Make Right standoff independent, then change its width</td><td>Only its new source and occurrences using that source change; Left standoff keeps the original source.</td></tr>
+      <tr><td>Rename Right standoff</td><td>Changes that occurrence's label. Renaming the source is a separate action.</td></tr>
       <tr><td>Edit a reused subassembly definition</td><td>Every occurrence of that group changes.</td></tr>
     </tbody></table></div>
-    <div class="check"><strong>Check:</strong> distinct instance names and positions, one shared Standoff definition, and the correct scope of each edit. Making only one occurrence geometrically different requires independent-source functionality that this targeted editor does not currently provide.</div>
+    <div class="check"><strong>Check:</strong> distinct instance names and positions, one shared Standoff definition, and the correct scope of each edit. To change only one occurrence geometrically, select it, choose <strong>Make independent</strong>, give its copied source a name, choose <strong>Preview independent part</strong>, review and Apply. Then edit the new source. Placement and supported attachments are retained; independence does not silently detach the part. For nested occurrences, the required parent assembly definitions are copied along that occurrence path.</div>
   </article>
 
   <article class="scenario">
@@ -231,10 +258,12 @@ cd ..
 
 <section id="boundaries" aria-labelledby="boundaries-title">
   <div class="section-top"><span class="number">06</span><h2 id="boundaries-title">What to expect today</h2></div>
-  <div class="banner warning"><p><strong>Understanding an assembly request is not the same as generating every missing part.</strong> Architect can produce a parts list, but Assembler is instructed to request missing custom sources. A complete custom machine from one prompt remains a capability to develop and evaluate further.</p></div>
+  <div class="banner warning"><p><strong>Choose the route that matches the job.</strong> Existing-source assembly controls need parts that already exist. To propose new parts together with their placements, use <strong>Create parts &amp; assembly</strong> or <strong>Add a group with AI</strong>, review the supported recipes, then Generate preview and Apply. This does not guarantee an unrestricted custom machine from any prompt; unsupported geometry or mechanisms remain outside the current capabilities.</p></div>
   <div class="grid two">
     <div class="card"><strong>Targeted changes are deliberately bounded</strong><p>New Part creates one source. A source-only AI request adds features; modifying an existing feature requires selecting it. Assembly editing does not mix source geometry changes with instance changes.</p></div>
-    <div class="card"><strong>Supported attachments are rigid</strong><p>Explicit box-face and cylinder-end-face attachments now track source edits and verify finite contact. Old coordinate attachments retain their original behavior. Motion joints, arbitrary-face mates and closed loops remain unsupported. A request for unsupported behavior should explain the limit or ask a question.</p></div>
+    <div class="card"><strong>Supported attachments are rigid</strong><p>Explicit supported box-face and cylinder-end-face attachments track source edits and verify finite contact, including on-face anchors and positive contact area. This does not certify full-face support, load capacity or every clearance. Old coordinate attachments retain their original behavior. Motion joints, arbitrary-face mates and closed loops remain unsupported. A request for unsupported behavior should explain the limit or ask a question.</p></div>
+    <div class="card"><strong>Threads are simplified representations</strong><p>Actual screw and hole helices are not implemented. Plain holes and smooth fasteners cannot satisfy a physical-thread request. If you want the offered simplified alternative, select its explicit checkbox and reply. That permission applies to the matching task step, target and revision; it does not establish thread engagement or manufacturing readiness.</p></div>
+    <div class="card"><strong>Mixed requests need complete scope</strong><p>A request to edit a plate and add separate hardware requires reviewed steps. A hole-only proposal must not be treated as a completed screw assembly. Inspect the proposed changes and pending task notes before applying.</p></div>
     <div class="card"><strong>Nominal hardware is not certification</strong><p>Engineering defaults and catalog geometry are prototype capabilities. A tool result does not establish manufacturing or standards compliance.</p></div>
     <div class="card"><strong>Geometry success still needs review</strong><p>Building a valid solid does not prove that every sentence or image detail was interpreted correctly. Check intent, dimensions and editing scope independently.</p></div>
   </div>
@@ -243,6 +272,8 @@ cd ..
 <section id="testing" aria-labelledby="testing-title">
   <div class="section-top"><span class="number">07</span><h2 id="testing-title">Test with a clear expectation</h2></div>
   <p>Follow this order: <strong>single-source controls → targeted additions/edits → multiple sources → assembly placement → shared-source changes → rejection and recovery.</strong> It makes a failure easier to locate.</p>
+  <div class="link-row"><a class="button" href="real_world_human_testing.html">Start practical testing</a><a class="button secondary" href="real_world_human_testing_results.csv">Practical results CSV</a><a class="button secondary" href="human_testing_run_template.md">Run &amp; issue template</a></div>
+  <p>The practical pack has 18 cases: 9 positive, 4 negative and 5 edge cases, with exact inputs, prerequisites and expected outcomes. The separate <a href="human_testing.html">37-case regression pack</a> reuses established workflow families; record those results in its <a href="human_testing_results.csv">regression CSV</a>. Keep the two result sheets separate.</p>
   <ul class="checklist">
     <li><label><input type="checkbox"><span><strong>Interpretation:</strong> did the request produce the right operation and target, or an appropriate clarification?</span></label></li>
     <li><label><input type="checkbox"><span><strong>Geometry:</strong> are dimensions, holes, positions and solid counts correct?</span></label></li>
@@ -251,15 +282,15 @@ cd ..
     <li><label><input type="checkbox"><span><strong>Persistence:</strong> does a saved project reopen correctly, including after a backend restart?</span></label></li>
     <li><label><input type="checkbox"><span><strong>Evidence:</strong> retain the exact prompt/image, selected target, expected versus actual behavior, failure stage, screenshot and Diagnostics download.</span></label></li>
   </ul>
-  <p class="subtext">These checkboxes are a reading aid only; their state is not saved. Use the linked review worksheet or retain your own notes.</p>
+  <p class="subtext">These checkboxes are a reading aid only; their state is not saved. Use the results CSV and run/issue template above to retain your findings.</p>
   <p>Diagnostics link requests with relevant model, build and decision evidence, subject to configured capture and retention limits. They do not automatically record a complete visual movie; screenshots remain useful.</p>
-  <div class="banner"><p><strong>Capture each result:</strong> record the commit from <code>git rev-parse HEAD</code>, browser/OS, selected source or occurrence, exact prompt or numeric action, expected result, actual result and before/preview/after screenshots. Mark Pass, Fail or Unclear. Check Apply, Cancel and reopening separately.</p></div>
-  <p>Use the bottom status bar: <strong>Diagnostics → choose the relevant session → Download diagnostics</strong>. Include the ZIP and a saved test project when appropriate. Review diagnostics before sharing: they may contain design and prompt content. Never include your .env or API key. Report AI interpretation failures separately from geometry, UI, persistence or startup failures.</p>
+  <div class="banner"><p><strong>Capture each result:</strong> record the commit from <code>git rev-parse HEAD</code>, browser/OS, selected source or occurrence, exact prompt or numeric action, expected result, actual result and before/preview/after screenshots. Use the worksheet statuses PASS, FAIL, BLOCKED, SKIPPED or NOT_RUN. Record the session, revision and request identifiers when available. Keep the first failure and any later retry as separate evidence. Check Apply, Cancel and reopening separately.</p></div>
+  <p>Use the bottom status bar: <strong>Diagnostics → choose the relevant session → Download diagnostics</strong>. Capture browser-only failures before reloading. Include the ZIP, the actual drawing input when used, and a saved test project when appropriate; a screenshot alone does not preserve editable geometry. Review diagnostics before sharing: they may contain design and prompt content. Never include your .env or API key. Report AI interpretation failures separately from geometry, UI, persistence or startup failures.</p>
   <p class="subtext">This standalone guide needs no external fonts or libraries. Print / save as PDF is available in the sidebar. It does not launch a test server and contains no link to a supposedly running evaluator.</p>
 </section>
 <footer>
   <strong>CADenza · Current-implementation walkthrough</strong><br>
-  Reviewed 18 October 2026. Review checkpoint through Increment 3B. Agent/tool mapping follows the implementation; example prompts still require human verification. The shareable copy is docs/product_walkthrough.html; developer knowledge remains local. This document changes no application behavior.
+  Reviewed 4 December 2026. Covers supported 3D editing, unified part-creation chat, active-part follow-ups, actionable validation errors and through-hole thickness correction, multipart plan review, bounded live pilot evidence and independent human testing. Agent/tool mapping follows the implementation; example prompts still require human verification. Human review and clean-install testing remain pending. The shareable copy is docs/product_walkthrough.html; developer knowledge remains local. This document changes no application behavior.
 </footer>
 </main></div>
 </body></html>

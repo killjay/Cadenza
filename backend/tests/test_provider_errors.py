@@ -6,9 +6,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from cadenza_backend import orchestrator, design_prompts, part_commands, assembly_prompts, sketch_prompts
-from cadenza_backend.agents.model_client import AIError, AIProviderError, ModelClient
-from cadenza_backend.session import Session
+from cadenza_backend.orchestration import orchestrator
+from cadenza_backend.design import design_prompts
+from cadenza_backend.parts import part_commands
+from cadenza_backend.assembly import assembly_prompts
+from cadenza_backend.sketch import sketch_prompts
+from cadenza_backend.agents.runtime.model_client import AIError, AIProviderError, ModelClient
+from cadenza_backend.state.session import Session
 from cadenza_contracts.errors import CadenzaError, ErrorCode
 from cadenza_contracts.messages import PartPrompt
 from .test_3d_intents import session_for, request as feature_request
@@ -24,11 +28,11 @@ def test_recipe_schema_reaches_provider_and_roundtrips_without_network(monkeypat
     from copy import deepcopy
     from .test_model_client_usage import client, install_http
     from .test_part_recipes import flange
-    from cadenza_backend.agents.design_intents import RECIPE_CARD, RECIPE_INTENT
+    from cadenza_backend.agents.runtime.design_intents import RECIPE_CARD, RECIPE_INTENT
     result = dict(kind="proposal", description="Create flange", operations=flange(), assumptions=[])
     card, adapter = RECIPE_CARD, RECIPE_INTENT
     if vocabulary == "multipart":
-        from cadenza_backend.agents.multipart_intents import CARD, INTENT
+        from cadenza_backend.agents.multipart_planner.multipart_planner_client import CARD, INTENT
         from .test_multipart_plans import proposal
         result = proposal(Session())
         card, adapter = CARD, INTENT

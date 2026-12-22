@@ -5,7 +5,7 @@ from cadenza_contracts.surface_reference import ReferenceId, SurfaceReference
 
 from .base import Tool
 from . import registry
-from cadenza_backend import geometry_bridge
+from cadenza_backend.geometry_gateway import geometry_bridge
 
 class ProbeQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -38,6 +38,8 @@ class ProbeQuery(BaseModel):
         return self
 
 class GeometryProbeTool(Tool):
+    """Inspect accepted CAD geometry. Used by: machinist."""
+
     name = "geometry_probe"
     description = "Query the CAD engine for measurements or capture/resolve stable primitive surface references. Capture uses a point and optional normal on an actual surface. Resolve uses a reference object or a saved reference_id. Only status=resolved is usable; other statuses require repair. Save captured selectors using ledger surface_references patches when requested."
     schema = {
@@ -61,7 +63,7 @@ class GeometryProbeTool(Tool):
                 context.get("all_ledgers", ledgers))
 
     async def execute_async(self, context: dict | None = None, **kwargs) -> Any:
-        from cadenza_backend.geometry_jobs import inspect
+        from cadenza_backend.geometry_gateway.geometry_jobs import inspect
         try:
             return await inspect(*self._prepare(context, kwargs))
         except Exception as exc:

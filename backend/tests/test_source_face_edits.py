@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from cadenza_backend import design_prompts
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.geometry_jobs import inspect, build_design
-from cadenza_backend.part_views import view_part
-from cadenza_backend.session import Session, LedgerStore
+from cadenza_backend.design import design_prompts
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.geometry_gateway.geometry_jobs import inspect, build_design
+from cadenza_backend.parts.part_views import view_part
+from cadenza_backend.state.session import Session, LedgerStore
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.errors import CadenzaError, ErrorCode
 from cadenza_contracts.ledger import Ledger
@@ -177,7 +177,7 @@ def test_face_failure_and_clarification_preserve_accepted_state(failure, monkeyp
             await design_prompts.handle_design_prompt(session, req, collect, client=client)
             assert any(getattr(frame, "needs_clarification", False) for frame in frames)
         elif failure == "provider":
-            from cadenza_backend.agents.model_client import AIError
+            from cadenza_backend.agents.runtime.model_client import AIError
             client.complete_json.side_effect = AIError("offline failure")
             with pytest.raises(CadenzaError): await design_prompts.handle_design_prompt(session, req, collect, client=client)
         else:
@@ -196,7 +196,7 @@ def test_face_failure_and_clarification_preserve_accepted_state(failure, monkeyp
 
 
 def test_candidate_context_failure_falls_back_to_whole_candidate(monkeypatch):
-    from cadenza_backend import edit_preview
+    from cadenza_backend.design import edit_preview
     async def run():
         session = fixture()
         await view_part(session, PartViewRequest(message_id="view", base_revision=0, ledger_id="prj_base", component_path=["comp_base"]), emit)
@@ -216,8 +216,8 @@ def test_candidate_context_failure_falls_back_to_whole_candidate(monkeypatch):
 
 def test_save_during_face_preview_excludes_candidate_and_view_context(tmp_path, monkeypatch):
     from cadenza_backend import app as transport
-    from cadenza_backend.projects import ProjectRepository
-    from cadenza_backend.session import registry
+    from cadenza_backend.state.projects import ProjectRepository
+    from cadenza_backend.state.session import registry
     repo = ProjectRepository(tmp_path / "face-preview.sqlite3")
     monkeypatch.setattr(transport, "projects", repo)
     async def run():

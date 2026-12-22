@@ -3,12 +3,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from cadenza_backend import geometry_bridge
+from cadenza_backend.geometry_gateway import geometry_bridge
 from cadenza_backend.contracts_bridge import CadenzaError, Ledger
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.part_commands import create_part, prompt_part
-from cadenza_backend.session import Session
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.parts.part_commands import create_part, prompt_part
+from cadenza_backend.state.session import Session
 from cadenza_contracts.messages import PartPrompt, PreviewDecision
 from cadenza_contracts.part_commands import PartCreate
 
@@ -48,7 +48,8 @@ def test_real_private_creation_apply_undo_redo_and_display():
 
 @pytest.mark.parametrize("failed_call", [1, 2])
 def test_build_failures_do_not_publish_orphan(monkeypatch, failed_call):
-    from cadenza_backend import part_commands, edit_preview
+    from cadenza_backend.parts import part_commands
+    from cadenza_backend.design import edit_preview
     calls = 0
     async def build(*args):
         nonlocal calls
@@ -62,7 +63,7 @@ def test_build_failures_do_not_publish_orphan(monkeypatch, failed_call):
 
 
 def test_stale_and_limit_reject_before_build(monkeypatch):
-    from cadenza_backend import part_commands
+    from cadenza_backend.parts import part_commands
     build = AsyncMock(); monkeypatch.setattr(part_commands, "build_design", build)
     session = Session(); request = command(session).model_copy(update={"base_revision": 9})
     with pytest.raises(CadenzaError): asyncio.run(create_part(session, request, discard))
@@ -117,7 +118,7 @@ def test_primary_is_preserved_for_three_source_variants(primary_kind, length):
 
 
 def test_saved_multipart_history_and_redo(tmp_path):
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.project import ProjectDocument
     session = Session(); primary = session.primary_ledger_id
     for index in range(3):
@@ -154,7 +155,9 @@ def test_new_part_ai_cannot_mutate_or_reference_existing_sources(operation):
 
 def test_creation_transport_discovery_revision_and_preview(monkeypatch):
     from fastapi.testclient import TestClient
-    from cadenza_backend import app as transport, part_commands, edit_preview
+    from cadenza_backend import app as transport
+    from cadenza_backend.parts import part_commands
+    from cadenza_backend.design import edit_preview
     async def build(ledgers, primary):
         empty = not ledgers[primary].features
         return geometry_bridge.BuildOutcome(ok=True, stub=False, empty=empty, detail="transport fixture",
@@ -186,7 +189,7 @@ def test_creation_transport_discovery_revision_and_preview(monkeypatch):
 
 
 def test_creation_cancelled_during_build_is_private(monkeypatch):
-    from cadenza_backend import part_commands
+    from cadenza_backend.parts import part_commands
     async def canceled(*args): raise asyncio.CancelledError()
     monkeypatch.setattr(part_commands, "build_design", canceled)
     session = Session(); before = session.snapshot()
@@ -195,7 +198,7 @@ def test_creation_cancelled_during_build_is_private(monkeypatch):
 
 
 def test_primary_edits_retain_project_display():
-    from cadenza_backend.design_commands import handle_design_command
+    from cadenza_backend.design.design_commands import handle_design_command
     from cadenza_contracts.design_commands import DesignCommand, SetDimension
     session = Session()
     root = Ledger.model_validate(dict(project_id=session.primary_ledger_id, features=[dict(id="feat_box", kind="box",

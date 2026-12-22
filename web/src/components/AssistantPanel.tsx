@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../lib/store";
 import { Composer } from "./Composer";
+import { ClarificationQuestion } from "./ClarificationQuestion";
 import { errorExplanation, fieldLabel, assumptionValue } from "../lib/presentation";
 
 export function AssistantPanel({ active }: { active: boolean }) {
@@ -70,7 +71,7 @@ export function AssistantPanel({ active }: { active: boolean }) {
         <button aria-label="Next match" disabled={!matches.length} onClick={() => find(1)}>Next</button><button onClick={() => { setQuery(""); setMatch(null); }}>Clear search</button></>}
     </div>
     <div ref={scroll} onScroll={remember} tabIndex={0} aria-label="Conversation history" className="chat-history min-h-0 flex-1 overflow-y-auto p-3">
-      {!conversation.length && <div className="my-4 space-y-2 text-12 text-ink-3"><p>Describe a part, or attach a dimensioned drawing.</p><p>Choose a part or feature to edit with AI. Review every proposal before applying it.</p></div>}
+      {!conversation.length && <div className="my-4 space-y-2 text-12 text-ink-3"><p>Describe a part, or attach a dimensioned drawing.</p><p>Select a part and describe your change here. Review every proposal before applying it.</p></div>}
       <div ref={content}>
         {conversation.map((item) => (
           <div key={item.id} data-message-id={item.id} className="mb-3 select-text break-words" data-search-match={matches.includes(item.id) || undefined}>
@@ -98,7 +99,8 @@ export function AssistantPanel({ active }: { active: boolean }) {
             )}
             {item.kind === "assistant" && (
               <div className="px-0.5 text-12 leading-relaxed text-ink-2">
-                {item.text}
+                <p>{item.text}</p>
+                {item.clarification && <ClarificationQuestion question={item.clarification} />}
                 {item.assumptions && item.assumptions.length > 0 && (
                   // Numbers the agent inferred rather than read. Surfaced because a
                   // guessed dimension and a measured one must never look alike.
@@ -126,6 +128,7 @@ export function AssistantPanel({ active }: { active: boolean }) {
               <div className="rounded-base border border-red/40 bg-red/10 px-2 py-1.5 text-11 text-red">
                 {item.error ? <>
                   <p>{errorExplanation(item.error.code)}</p>
+                  {item.error.requestId && <p className="mt-1 text-10">Request: {item.error.requestId}</p>}
                   <details className="mt-2"><summary>Technical details</summary>
                     <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-10">{item.text}{"\n"}{JSON.stringify(item.error, null, 2)}</pre>
                   </details>

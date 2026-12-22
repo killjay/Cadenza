@@ -1,6 +1,6 @@
 import pytest
 
-from cadenza_backend import geometry_bridge
+from cadenza_backend.geometry_gateway import geometry_bridge
 from cadenza_backend.tools import registry
 
 
@@ -68,7 +68,7 @@ def test_selected_assembly_receives_unselected_dependencies(plate_ledger):
 @pytest.mark.skipif(not geometry_bridge.REAL_GEOMETRY, reason="requires OCCT")
 def test_async_tool_measures_instances_and_refreshes_dependency_cache(plate_ledger, monkeypatch):
     import asyncio
-    from cadenza_backend import geometry_jobs as jobs
+    from cadenza_backend.geometry_gateway import geometry_jobs as jobs
     from cadenza_contracts.ledger import Ledger
     assembly = Ledger.model_validate({"assembly": {"components": [
         {"id": "comp_a", "sub_assembly_id": plate_ledger.project_id},

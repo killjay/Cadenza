@@ -4,6 +4,7 @@ export interface MultipartState {
   active: boolean;
   mode: "initialize" | "add_group";
   brief: string;
+  mountingHandoff?: string;
   capabilities: MultipartPromptCapabilitiesResponse | null;
   discovery: string | null;
   request: { id: string; kind: "prompt" | "revise" | "generate" | "discard"; started?: boolean } | null;
@@ -40,6 +41,12 @@ export function planGroups(plan: MultipartPlan, sourceNames: Record<string, stri
     const count = plan.instances.filter(v => v.source.kind === "new" && v.source.key === source.key).length;
     const g = group(source.name, `New source; used ${count} time(s). ${count > 1 ? "These instances share geometry." : ""} Feature coordinates are source-local.`);
     field(g, ["sources", i, "name"], "Part name", source.name);
+    const hardware = source.threaded_hardware;
+    if (hardware) {
+      g.note += hardware.kind === "bolt"
+        ? ` Modeled 6 mm × 1 mm bolt, ${hardware.length} mm under the head with a threaded tip.`
+        : " Round nut with modeled 6 mm × 1 mm through thread.";
+    }
     source.steps.forEach((step, j) => {
       const f = step.feature, path = ["sources", i, "steps", j, "feature"];
       const label = `${j + 1}. ${f.name}`;

@@ -4,11 +4,11 @@ from typing import Any
 from unittest.mock import AsyncMock
 import pytest
 from build123d import import_step
-from cadenza_backend.design_commands import compile_command, handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.edge_modifiers import verify_general_modifier_preservation
-from cadenza_backend.session import Session
-from cadenza_backend.ledger_store import LedgerStore
+from cadenza_backend.design.design_commands import compile_command, handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.edge_modifiers import verify_general_modifier_preservation
+from cadenza_backend.state.session import Session
+from cadenza_backend.state.ledger_store import LedgerStore
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import DesignPrompt
 from cadenza_contracts.errors import CadenzaError
@@ -50,7 +50,7 @@ def test_atomic_failures(turned,monkeypatch,kind,failure):
 
 @pytest.mark.parametrize("kind",["fillet","chamfer"])
 def test_existing_assembly_contacts_still_verified(turned,kind):
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.design_commands import DesignCommand
     from cadenza_contracts.ledger import Component
     from .test_planar_attachment_commands import fixture,request

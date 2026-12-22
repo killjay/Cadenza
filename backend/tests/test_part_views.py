@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from cadenza_backend.part_views import source_artifact, view_part
-from cadenza_backend.session import Session, registry
-from cadenza_backend.ledger_store import LedgerStore
+from cadenza_backend.parts.part_views import source_artifact, view_part
+from cadenza_backend.state.session import Session, registry
+from cadenza_backend.state.ledger_store import LedgerStore
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.part_commands import PartViewRequest
 
@@ -34,7 +34,7 @@ def test_source_view_is_read_only_and_expires():
 
 def test_invalid_and_stale_views_reject_without_work(monkeypatch):
     from unittest.mock import AsyncMock
-    from cadenza_backend import part_views
+    from cadenza_backend.parts import part_views
     from cadenza_backend.contracts_bridge import CadenzaError
     build = AsyncMock(); monkeypatch.setattr(part_views, "build_design", build)
     session = registry.create()
@@ -49,8 +49,8 @@ def test_invalid_and_stale_views_reject_without_work(monkeypatch):
 
 def test_result_read_failure_preserves_source_view_and_recovers(monkeypatch, plate_ledger):
     from cadenza_backend.contracts_bridge import CadenzaError
-    from cadenza_backend.design import accept_design
-    from cadenza_backend.geometry_jobs import build_design
+    from cadenza_backend.design.design import accept_design
+    from cadenza_backend.geometry_gateway.geometry_jobs import build_design
     session = Session(primary_ledger_id=plate_ledger.project_id,
         stores={plate_ledger.project_id: LedgerStore(plate_ledger)})
     registry.register(session)
@@ -109,7 +109,7 @@ def test_context_view_is_revision_bound_and_read_only(plate_ledger):
 
 def test_invalid_context_rejects_before_build_and_context_failure_is_explicit(monkeypatch, plate_ledger):
     from unittest.mock import AsyncMock
-    from cadenza_backend import part_views
+    from cadenza_backend.parts import part_views
     from cadenza_backend.contracts_bridge import CadenzaError, ErrorCode
     root = Ledger.model_validate({"assembly": {"components": [{"id": "comp_plate", "sub_assembly_id": plate_ledger.project_id}]}})
     session = Session(primary_ledger_id=root.project_id, stores={l.project_id: LedgerStore(l) for l in (root, plate_ledger)})

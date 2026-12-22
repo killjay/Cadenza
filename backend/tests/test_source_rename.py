@@ -5,13 +5,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from cadenza_backend import geometry_bridge, part_commands, edit_preview
-from cadenza_backend.assembly_commands import handle_assembly_command
+from cadenza_backend.geometry_gateway import geometry_bridge
+from cadenza_backend.parts import part_commands
+from cadenza_backend.design import edit_preview
+from cadenza_backend.assembly.assembly_commands import handle_assembly_command
 from cadenza_backend.contracts_bridge import CadenzaError, Ledger
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.part_commands import create_part, rename_part
-from cadenza_backend.session import Session
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.parts.part_commands import create_part, rename_part
+from cadenza_backend.state.session import Session
 from cadenza_contracts.assembly_commands import AssemblyCommand
 from cadenza_contracts.messages import PreviewDecision
 from cadenza_contracts.part_commands import PartCreate, PartRename
@@ -116,8 +118,8 @@ def test_primary_part_rename_retains_project_preview():
 
 def test_three_sources_four_instances_rename_history_save_and_shared_edit(tmp_path):
     from build123d import import_step, ShapeList
-    from cadenza_backend.design_commands import handle_design_command
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.design.design_commands import handle_design_command
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.design_commands import DesignCommand
     from cadenza_contracts.project import ProjectDocument
     session = Session(); ids = {}
@@ -178,7 +180,7 @@ def test_three_sources_four_instances_rename_history_save_and_shared_edit(tmp_pa
     assert loaded.ledgers[source_id].metadata.name == "Spacer Revised"
     # The next AI request resolves the current human name against the same stable source ID.
     import json
-    from cadenza_backend.assembly_prompts import handle_assembly_prompt
+    from cadenza_backend.assembly.assembly_prompts import handle_assembly_prompt
     from cadenza_contracts.messages import AssemblyPrompt
     client = AsyncMock()
     client.complete_json.return_value = dict(kind="clarification", question="Where should the additional instance go?")

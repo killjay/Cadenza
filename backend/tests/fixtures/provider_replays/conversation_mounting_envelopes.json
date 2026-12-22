@@ -1,0 +1,125 @@
+{
+  "cases": [
+    {
+      "request_id": "b3_i19",
+      "prompt": "Inside the mounding hole add a screw that mounds perfectly into the mounding hole. Make sure to keep the length of the screw long and add a bolt to it. add threads in the screw as well as in the inside of the hole.\nThe AI response could not be validated. Retry your request or ask for one change at a time. If it happens again, download diagnostics with the request ID below.",
+      "emit": {
+        "args": "{\"response\": {\"kind\": \"clarification\", \"question\": \"Before I model any hardware for the 6.5 mm mounting holes, two things need settling. First, real helical threads cannot be modelled here: I can only represent a fastener and hole with plain cylindrical geometry (smooth shank and a simple clearance or tap-size hole), which I would only do with your explicit go-ahead. Second, the request mixes \\\"screw\\\" and \\\"bolt\\\", so the intent is unclear: do you want a bolt passing through the 6.5 mm clearance hole with a nut underneath the flange, or a screw threaded directly into the flange (hole resized to tapping size)? Please also tell me the fastener thread size and the shank length you want, since \\\"long\\\" is not a dimension I can infer. I will also need to know whether the hardware should go in one hole only or in all four.\"}, \"task\": {\"goal\": \"MotorFlange plate, centre bore, mounting hole and 4-hole circular pattern are applied. User now wants a threaded fastener (screw and/or bolt) fitted into the 6.5 mm mounting hole, with threads on the fastener and inside the hole. Fastener type (bolt with nut vs screw tapped into plate), thread size, length and whether it applies to one or all four holes are unresolved; modelled helical threads are unavailable.\", \"pending\": [\"Clarify bolt-with-nut vs screw tapped into flange\", \"Explain no helical threads; get consent for simplified geometry\", \"Get fastener thread size and shank length\", \"Confirm one mounting hole or all four\", \"Preserve plate, centre bore, hole and pattern unchanged\"], \"thread_mode\": \"physical\", \"new_source_name\": \"\", \"adds_components\": true, \"edits_source\": true, \"clarification_choices\": [{\"id\": \"bolt_nut\", \"label\": \"Bolt through hole with nut\", \"answer\": \"Use a bolt passing through the 6.5 mm clearance hole with a nut on the underside of the flange.\"}, {\"id\": \"screw_tapped\", \"label\": \"Screw tapped into flange\", \"answer\": \"Use a screw threaded directly into the flange; resize the mounting hole to the matching tapping size.\"}]}"
+      }
+    },
+    {
+      "request_id": "b3_i22",
+      "prompt": "Inside the mounding hole add a screw that mounds perfectly into the mounding hole. Make sure to keep the length of the screw long and add a bolt to it. add threads in the screw as well as in the inside of the hole.",
+      "emit": {
+        "goal": "Add a long threaded fastener fitted to the 6.5 mm mounting hole of MotorFlange (plus a mating nut/bolt as applicable) and threads in the hole; flange plate, centre bore and 4-hole pattern stay as built. Fastener style (bolt with nut vs screw tapped into the plate) is unresolved, and true helical threads cannot be modelled.",
+        "pending": [
+          "Resolve bolt-with-nut vs screw tapped into plate",
+          "Fastener thread size, length and head type",
+          "Which mounting hole location receives the fastener",
+          "Explain no helical threads; get consent for any simplified form",
+          "Preserve plate, centre bore and 4-hole pattern"
+        ],
+        "thread_mode": "physical",
+        "new_source_name": "",
+        "adds_components": true,
+        "edits_source": true,
+        "clarification_choices": [
+          {
+            "id": "bolt_nut",
+            "label": "Bolt through hole with nut underneath",
+            "answer": "Use a bolt that passes through the 6.5 mm clearance hole with a nut on the underside of the flange; leave the hole in the plate unthreaded."
+          },
+          {
+            "id": "screw_tapped",
+            "label": "Screw threaded into the plate",
+            "answer": "Use a screw that threads directly into the mounting hole, with the hole in the flange tapped to match the screw."
+          }
+        ],
+        "response": {
+          "kind": "clarification",
+          "question": "Before I propose anything: real helical thread geometry cannot be modelled here, so any screw, nut or 'threaded' hole would have to be plain cylindrical stand-in geometry, and I would need your explicit go-ahead for that. First, how should the fastener work at the 6.5 mm mounting hole: a bolt passing through the clearance hole with a nut underneath the flange, or a screw threaded directly into the plate (hole tapped to suit)? Once that is settled, please also tell me the thread size (for example M6), the fastener length and head style, and whether the fastener goes in just the hole at X=35, Y=0 or in all four holes."
+        }
+      }
+    },
+    {
+      "request_id": "b3_i25",
+      "prompt": "Inside the mounding hole add a screw that mounds perfectly into the mounding hole. Make sure to keep the length of the screw long and add a bolt to it. add threads in the screw as well as in the inside of the hole.",
+      "emit": {
+        "query": {
+          "response": {
+            "kind": "clarification",
+            "question": "Before I propose anything: true helical threads cannot be modelled here, so any screw or tapped hole would have to be plain cylindrical geometry (smooth shank and a simple drilled hole), not real thread forms. I also need to know the fastener type. Do you want a bolt passing through the 6.5 mm clearance hole with a nut underneath the 10 mm flange, or a screw threaded directly into the flange (hole tapped rather than clearance)? Please also tell me the fastener size and the exact shank length you want, since \"long\" is not a dimension I can safely guess."
+          },
+          "task": {
+            "goal": "Add a fastener to the MotorFlange 6.5 mm mounting hole: user asks for a long screw with a bolt, plus threads on the fastener and inside the hole. Fastener type (bolt-with-nut vs screw tapped into the plate), size and length are unresolved, and modelled helical threads are unavailable.",
+            "pending": [
+              "Confirm bolt-with-nut vs screw tapped into flange",
+              "Confirm fastener size and exact shank length in mm",
+              "Explain helical threads unavailable; get consent for plain geometry",
+              "Decide whether 6.5 mm hole stays clearance or is tapped"
+            ],
+            "thread_mode": "physical",
+            "new_source_name": "",
+            "adds_components": true,
+            "edits_source": true,
+            "clarification_choices": [
+              {
+                "id": "bolt_nut",
+                "label": "Bolt through hole with nut underneath",
+                "answer": "Use a bolt passing through the 6.5 mm clearance hole with a nut underneath the flange."
+              },
+              {
+                "id": "screw_tapped",
+                "label": "Screw threaded into the flange",
+                "answer": "Use a screw threaded directly into the flange, so the 6.5 mm hole becomes a tapped hole rather than clearance."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request_id": "b3_i19_arguments",
+      "prompt": "Inside the mounding hole add a screw that mounds perfectly into the mounding hole. Make sure to keep the length of the screw long and add a bolt to it. add threads in the screw as well as in the inside of the holes",
+      "emit": {
+        "arguments": {
+          "response": {
+            "kind": "clarification",
+            "question": "Before I add any hardware: this source editor builds the MotorFlange plate and holes only — it cannot cut real thread helices into the 6.5 mm mounting holes, and modelled threads on fasteners come from the separate mounting-hardware planner, not from an edit to this plate. How should the 6.5 mm mounting holes be fastened? (A) Through-bolts with nuts underneath, placed as separate hardware — the mounting planner can suggest bolt length and grip and model matching 6x1 threads on the bolt and nut, leaving the holes as plain 6.5 mm clearance holes. (B) A screw threaded directly into the flange, which means the mounting holes become tapped holes in the plate itself — tell me the thread size (for example M6x1) and whether all four holes or only the one at X=35, Y=0 should be tapped. Also let me know the screw length you want, since 'long' alone is not enough to size it."
+          },
+          "task": {
+            "goal": "After MotorFlange plate, 24 mm centre bore, 6.5 mm mounting hole and 4x circular pattern were applied: user now wants a screw/bolt fitted in the mounting hole(s) with modelled threads on the fastener and inside the holes. Fastening approach (through-bolt with nut vs screw tapped into the flange), thread size and screw length are unresolved.",
+            "pending": [
+              "Decide: through-bolt with nut, or screw tapped into flange",
+              "Thread size for screw/bolt and holes (e.g. M6x1)",
+              "Screw/bolt length and whether it is long on purpose",
+              "One mounting hole or all four pattern copies",
+              "Keep 24 mm centre bore unthreaded and separate"
+            ],
+            "thread_mode": "physical",
+            "new_source_name": "",
+            "adds_components": true,
+            "edits_source": true,
+            "clarification_choices": [
+              {
+                "id": "bolt_nut",
+                "label": "Through-bolts with nuts underneath",
+                "answer": "Place separate through-bolts with nuts underneath the flange using the mounting hardware planner, with matching 6x1 threads modelled on bolt and nut; keep the 6.5 mm holes as plain clearance holes."
+              },
+              {
+                "id": "tapped_screw",
+                "label": "Screws threaded into the flange",
+                "answer": "Thread the screws directly into the flange, so the mounting holes become tapped holes in the plate; I will specify the thread size and screw length."
+              },
+              {
+                "id": "all_four",
+                "label": "Apply to all four mounting holes",
+                "answer": "Whatever fastening approach is used, apply it to all four mounting holes of the pattern, not just the one at X=35, Y=0."
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

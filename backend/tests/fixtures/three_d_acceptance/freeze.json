@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "date": "2026-11-11",
+  "sha256": "2c322a504187c45ded27608e9ed1dd82d0a3f5f3b056e72231a9ff9090d7bda8",
+  "images": {
+    "ambiguous.png": "b1e890f0e7532c48632c78a847cbbcea1ed4bc1116b4eba1a576bc88fb311747",
+    "dimensioned.png": "4eaca1379afe52c576a0f7e36cc9412e9673ad55e5d26dc82e325661cca73188"
+  },
+  "authoring": "Analytical dimensions and declarations, no compiler or geometry output imported",
+  "holdout_status": "Frozen before native execution; any variant used for a fix becomes regression evidence"
+}

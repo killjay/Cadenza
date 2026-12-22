@@ -1,0 +1,81 @@
+{
+  "cases": [
+    {
+      "request_id": "b3_i19",
+      "prompt": "create a hole of dia 10mm. x=10mm, y=20 mm take this as your co ordinate",
+      "emit": {
+        "y": {
+          "response": {
+            "kind": "clarification",
+            "question": "I can add a 10 mm diameter hole at X=10 mm, Y=20 mm in the MotorFlange plate (this lands in solid material, clear of the 24 mm centre bore and the 6.5 mm mounting holes). Should it go all the way through the 10 mm thick plate, opening at the top face (Z=10 mm), or be a blind hole to a specific depth? If blind, please tell me the depth in mm."
+          },
+          "task": {
+            "goal": "Add a new 10 mm diameter hole at X=10 mm, Y=20 mm in the existing MotorFlange plate; depth/opening still to be confirmed (through the 10 mm plate from the top face, or blind to a stated depth).",
+            "pending": [
+              "Confirm through vs blind depth for the 10 mm hole",
+              "Add 10 mm dia hole at X=10, Y=20 once depth confirmed",
+              "Keep plate, centre bore and mounting hole pattern unchanged"
+            ],
+            "thread_mode": "none",
+            "new_source_name": "",
+            "adds_components": false,
+            "edits_source": true,
+            "clarification_choices": [
+              {
+                "id": "through_top",
+                "label": "Through from top face",
+                "answer": "Make it a through hole opening at the top face (Z=10 mm) and cutting fully through the 10 mm plate."
+              },
+              {
+                "id": "blind_specify",
+                "label": "Blind - I'll give the depth",
+                "answer": "Make it a blind hole from the top face; I will specify the depth in mm."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request_id": "b3_i22",
+      "prompt": "create a hole of dia 10mm with X,y as 10,20",
+      "emit": {
+        "jsonSchema": {
+          "response": {
+            "kind": "clarification",
+            "question": "..."
+          }
+        },
+        "response": {
+          "kind": "clarification",
+          "question": "I can add a 10 mm diameter hole at X=10, Y=20 on the MotorFlange plate, but I need to know how deep it goes. Should it be a through hole opening at the top face (Z=10) and cutting all 10 mm down through the plate, or a blind hole from the top face to a specific depth? If blind, please tell me the depth in mm."
+        },
+        "task": {
+          "goal": "On source MotorFlange (100 mm OD x 10 mm plate with 24 mm centre bore and 4x 6.5 mm mounting holes on R35), add a new 10 mm diameter hole at X=10, Y=20. Depth/opening not yet specified (through the 10 mm plate from the top face, or blind to a stated depth).",
+          "pending": [
+            "Confirm new 10 mm hole is through or blind (depth in mm)",
+            "Add 10 mm hole at X=10, Y=20 once depth confirmed",
+            "Preserve plate, centre bore, mounting hole and its 4-hole pattern",
+            "No fillets, chamfers, threads, joints or extra features"
+          ],
+          "thread_mode": "none",
+          "new_source_name": "",
+          "adds_components": false,
+          "edits_source": true,
+          "clarification_choices": [
+            {
+              "id": "through_top",
+              "label": "Through from top face",
+              "answer": "Make it a through hole opening at the top face (Z=10) and cutting fully through the 10 mm plate."
+            },
+            {
+              "id": "blind_top",
+              "label": "Blind from top face",
+              "answer": "Make it a blind hole starting at the top face (Z=10); I will specify the depth in mm."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

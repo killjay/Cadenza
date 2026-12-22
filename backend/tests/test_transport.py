@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
-from cadenza_backend import geometry_bridge
+from cadenza_backend.geometry_gateway import geometry_bridge
 from cadenza_backend.app import app
 from cadenza_backend.contracts_bridge import CONTRACT_VERSION
-from cadenza_backend.session import registry
-from cadenza_backend.design import accept_design
+from cadenza_backend.state.session import registry
+from cadenza_backend.design.design import accept_design
 
 
 async def _discard(_):
@@ -196,7 +196,7 @@ def test_failed_undo_preserves_ledger_history_and_artifacts(monkeypatch, plate_l
 
 
 def test_stale_edit_is_rejected_before_agent_call(monkeypatch):
-    from cadenza_backend import orchestrator
+    from cadenza_backend.orchestration import orchestrator
     async def unexpected(*a, **k):
         raise AssertionError("stale request reached an agent")
     monkeypatch.setattr(orchestrator, "handle_prompt", unexpected)

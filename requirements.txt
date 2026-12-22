@@ -18,5 +18,5 @@ pytest-asyncio>=0.24
 
 # Local Packages
 -e ./shared
--e ./geometry
+-e ./geometry_engine
 -e ./backend

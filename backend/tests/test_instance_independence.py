@@ -13,13 +13,13 @@ from cadenza_contracts.ledger import Ledger, Component, Joint
 from cadenza_contracts.surface_reference import SurfaceReference
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.project import ProjectDocument, document_version
-from cadenza_backend import assembly_commands as commands
-from cadenza_backend.instance_independence import prepare, validate_delta, verify_measurements, verify
-from cadenza_backend.geometry_bridge import BuildOutcome
-from cadenza_backend.session import LedgerStore
-from cadenza_backend.projects import ProjectRepository
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.geometry_jobs import inspect
+from cadenza_backend.assembly import assembly_commands as commands
+from cadenza_backend.assembly.instance_independence import prepare, validate_delta, verify_measurements, verify
+from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
+from cadenza_backend.state.session import LedgerStore
+from cadenza_backend.state.projects import ProjectRepository
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.geometry_gateway.geometry_jobs import inspect
 from .test_planar_attachment_commands import fixture, emit, decide, request as attachment_request
 
 
@@ -209,7 +209,7 @@ def test_worker_failure_and_stale_generation_publish_nothing(monkeypatch, failur
 
 
 def test_same_source_attachment_endpoints_and_offline_edit_follow_only_selected_geometry():
-    from cadenza_backend.design_prompts import handle_design_prompt
+    from cadenza_backend.design.design_prompts import handle_design_prompt
     from cadenza_contracts.messages import DesignPrompt
     async def run():
         session = setup()
@@ -261,7 +261,7 @@ def test_unresolved_annotation_stays_unresolved_without_blocking_native_copy():
 
 
 def test_revision_change_during_native_checks_and_stale_apply_reject(monkeypatch):
-    import cadenza_backend.instance_independence as module
+    import cadenza_backend.assembly.instance_independence as module
     async def run():
         session = setup()
         real_verify = module.verify
@@ -302,7 +302,7 @@ def test_profile_copy_preserves_local_ids_constraints_bindings_and_saved_face():
 
 
 def test_native_inspection_cannot_silently_skip_reference_errors(monkeypatch):
-    import cadenza_backend.instance_independence as module
+    import cadenza_backend.assembly.instance_independence as module
     async def run():
         session = setup()
         session.stores["spacer"].ledger.surface_references["ref_top"] = reference()

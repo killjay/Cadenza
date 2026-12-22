@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from cadenza_backend.agents.model_client import ModelClient, AIError, AIProviderError, normalize_usage
-from cadenza_backend.agents.sketch_editor import CARD
+from cadenza_backend.agents.runtime.model_client import ModelClient, AIError, AIProviderError, normalize_usage
+from cadenza_backend.agents.sketch_editor.sketch_editor_card import CARD
 
 
 def client(provider="openrouter", **kwargs):
@@ -173,14 +173,14 @@ def test_anthropic_union_tool_root_and_result_unwrap(monkeypatch, union, invalid
 def test_anthropic_all_advertised_schemas(monkeypatch, mode):
     import copy
     import anthropic
-    from cadenza_backend.agents.architect import ArchitectOutput
-    from cadenza_backend.agents.librarian import LibrarianOutput
-    from cadenza_backend.agents.assembler import AssemblerOutput
-    from cadenza_backend.agents.draftsman import DRAFTSMAN_OUTPUT_SCHEMA
-    from cadenza_backend.agents.machinist import MACHINIST_OUTPUT_SCHEMA
-    from cadenza_backend.agents.design_intents import CARD as FEATURE
-    from cadenza_backend.agents.assembly_intents import CARD as ASSEMBLY
-    from cadenza_backend.agents.core import AgentCard
+    from cadenza_backend.agents.architect.architect_client import ArchitectOutput
+    from cadenza_backend.agents.librarian.librarian_client import LibrarianOutput
+    from cadenza_backend.agents.assembler.assembler_client import AssemblerOutput
+    from cadenza_backend.agents.draftsman.draftsman_client import DRAFTSMAN_OUTPUT_SCHEMA
+    from cadenza_backend.agents.machinist.machinist_client import MACHINIST_OUTPUT_SCHEMA
+    from cadenza_backend.agents.runtime.design_intents import CARD as FEATURE
+    from cadenza_backend.agents.assembly_editor.assembly_editor_client import CARD as ASSEMBLY
+    from cadenza_backend.agents.runtime.core import AgentCard
     from cadenza_backend.tools import registry
     schemas = dict(architect=ArchitectOutput.model_json_schema(), librarian=LibrarianOutput.model_json_schema(),
         assembler=AssemblerOutput.model_json_schema(), draftsman=DRAFTSMAN_OUTPUT_SCHEMA,
@@ -254,7 +254,7 @@ def test_anthropic_math_tool_round_trip(monkeypatch, case):
     import copy
     import json
     import anthropic
-    from cadenza_backend.agents.core import AgentCard
+    from cadenza_backend.agents.runtime.core import AgentCard
     from cadenza_backend.tools import registry
     tool = registry.get("math_sandbox"); original = copy.deepcopy(tool.schema)
     execute = AsyncMock(wraps=tool.execute_async)
@@ -295,7 +295,7 @@ def test_compatible_registered_tools_keep_original_schemas_and_round_trip(monkey
     import copy
     import json
     from cadenza_backend.tools import registry
-    from cadenza_backend.agents.core import AgentCard
+    from cadenza_backend.agents.runtime.core import AgentCard
     names = list(registry._tools)
     original = copy.deepcopy([registry.get(n).schema for n in names])
     bodies = []

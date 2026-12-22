@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from cadenza_backend import evaluation_view_api as api
-from cadenza_backend.evaluation_observer import Observer
+from cadenza_backend.evaluation import evaluation_view_api as api
+from cadenza_backend.evaluation.evaluation_observer import Observer
 
 
 @pytest.fixture

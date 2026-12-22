@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from cadenza_backend import geometry_jobs as jobs
+from cadenza_backend.geometry_gateway import geometry_jobs as jobs
 from cadenza_contracts.messages import Limits
 
 

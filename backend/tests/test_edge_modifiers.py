@@ -6,12 +6,12 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
-from cadenza_backend.session import Session
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.design_commands import compile_command, handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.edit_preview import decide_preview, pending
-from cadenza_backend.edge_modifiers import candidates
+from cadenza_backend.state.session import Session
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.design.design_commands import compile_command, handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.edit_preview import decide_preview, pending
+from cadenza_backend.design.edge_modifiers import candidates
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.edge_modifiers import EdgeCandidatesRequest
 from cadenza_contracts.ledger import Ledger, FilletFeature, ChamferFeature
@@ -69,7 +69,7 @@ def decide(session, action):
 @pytest.mark.parametrize("modifier", ["fillet", "chamfer"])
 @pytest.mark.parametrize("change", ["add", "radius", "remove", "replace_features", "upstream"])
 def test_general_graph_cannot_author_fillets(monkeypatch, inline, change, modifier):
-    from cadenza_backend import graph
+    from cadenza_backend.orchestration import graph
     ledger = source()
     edge = selected(ledger)
     raw: dict[str, Any] = ledger.model_dump(mode="json")
@@ -155,7 +155,7 @@ def test_contract_roundtrip_v3_and_history_gate():
 
 @pytest.mark.parametrize("modifier", ["fillet", "chamfer"])
 def test_preview_cancel_apply_history_reopen_and_export(tmp_path, modifier):
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     session, ledger, edge = setup(); before = session.snapshot()
     parameter = "radius" if modifier == "fillet" else "width"
     request = command(session, [dict(op="add_"+modifier, name="Finish", edge=edge, **{parameter: 1})])
@@ -185,7 +185,7 @@ def test_preview_cancel_apply_history_reopen_and_export(tmp_path, modifier):
 @pytest.mark.parametrize("failure", ["radius", "missing", "stale", "cancelled"])
 @pytest.mark.parametrize("modifier", ["fillet", "chamfer"])
 def test_failures_leave_accepted_state(monkeypatch, failure, modifier):
-    from cadenza_backend import design_commands
+    from cadenza_backend.design import design_commands
     session, ledger, edge = setup(); before = session.snapshot()
     if failure == "missing": edge["faces"][0]["feature_id"] = "feat_absent"
     req = command(session, [dict(op="add_"+modifier, name="Finish", edge=edge,
@@ -197,7 +197,7 @@ def test_failures_leave_accepted_state(monkeypatch, failure, modifier):
 
 
 def test_discovery_roundtrip_and_prompt_target_admission(monkeypatch):
-    from cadenza_backend import design_prompts
+    from cadenza_backend.design import design_prompts
     session, ledger, edge = setup(); emitted = []
     async def emit(frame): emitted.append(frame)
     asyncio.run(candidates(session, EdgeCandidatesRequest(message_id="edges", ledger_id=ledger.project_id, base_revision=0), emit))
@@ -220,7 +220,7 @@ def test_discovery_roundtrip_and_prompt_target_admission(monkeypatch):
 
 
 def test_general_interpreter_does_not_gain_fillet_generation():
-    from cadenza_backend.agents.design_intents import INTENT
+    from cadenza_backend.agents.runtime.design_intents import INTENT
     _, _, edge = setup()
     with pytest.raises(ValidationError): INTENT.validate_python(dict(kind="proposal", description="Injected", operations=[add(edge)]))
 
@@ -229,7 +229,7 @@ def test_general_interpreter_does_not_gain_fillet_generation():
 @pytest.mark.parametrize("modifier", ["fillet", "chamfer"])
 def test_unmodified_mounting_pattern_checks_remain_active(target, modifier):
     from .test_part_recipes import flange, request
-    from cadenza_backend.part_recipes import compile_part_recipe
+    from cadenza_backend.parts.part_recipes import compile_part_recipe
     ledger=compile_part_recipe(LedgerStore.new("Flange").ledger,request(flange()))
     plan=resolve(ledger)
     rows=edge_candidates(plan,build_solid(plan))
@@ -256,7 +256,7 @@ def test_conflicting_updates_are_rejected_in_either_order(modifier):
 
 @pytest.mark.parametrize("modifier", ["fillet", "chamfer"])
 def test_shared_scope_and_make_independent_preserve_relative_edges(modifier):
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.assembly_commands import AssemblyCommand
     session, ledger, edge = setup()
     root = Ledger.model_validate(dict(assembly=dict(components=[
@@ -310,7 +310,7 @@ def test_edge_schema_with_actual_provider_adapter_offline(monkeypatch,provider,m
     import httpx
     from types import SimpleNamespace
     from .test_model_client_usage import client,install_http
-    from cadenza_backend.agents.edge_intents import CARD as FILLET_CARD,INTENT as FILLET_INTENT,CHAMFER_CARD,CHAMFER_INTENT
+    from cadenza_backend.agents.runtime.edge_intents import CARD as FILLET_CARD,INTENT as FILLET_INTENT,CHAMFER_CARD,CHAMFER_INTENT
     CARD,INTENT = (FILLET_CARD,FILLET_INTENT) if modifier == "fillet" else (CHAMFER_CARD,CHAMFER_INTENT)
     parameter = "radius" if modifier == "fillet" else "width"
     result=dict(kind="proposal",description="Finish selected rim",**{parameter:2});calls=[]
@@ -387,7 +387,7 @@ def test_chamfer_prompt_is_bound_to_width_and_target(response):
 
 def test_chamfer_suppress_restore_remove_and_required_contact():
     from .test_planar_attachment_commands import fixture, operation, request
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     session = fixture()
     # Pin a point near the spacer bottom rim; a 1 mm bevel removes that point.
     attachment = operation()

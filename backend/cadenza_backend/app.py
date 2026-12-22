@@ -9,6 +9,7 @@ Run it:
 """
 
 import os
+from cadenza_backend.orchestration.conversation import run_conversation
 import asyncio
 from contextlib import asynccontextmanager
 
@@ -19,48 +20,50 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError
 import sqlite3
 from cadenza_contracts.project import ProjectDocument, document_version
-from cadenza_backend.projects import ProjectRepository, SaveConflict
-from cadenza_backend.surface_references import router as surface_reference_router
-from cadenza_backend.edit_preview import router as preview_router, pending, preview_parameter, decide_preview
+from cadenza_backend.state.projects import ProjectRepository, SaveConflict
+from cadenza_backend.design.surface_references import router as surface_reference_router
+from cadenza_backend.design.edit_preview import router as preview_router, pending, preview_parameter, decide_preview
 from cadenza_contracts.messages import NamedParameterEdit, ParameterEdit, SketchDimensionEdit, PreviewDecision, PreviewClosed, DesignCommand
 from cadenza_contracts.sketch_draft import DraftStart, DraftUpdate, DraftAction, DraftState, DraftClosed, DraftPrompt, DraftProposalDecision
-from cadenza_backend.sketch_drafts import handle_draft
-from cadenza_backend.sketch_prompts import handle_sketch_prompt
+from cadenza_backend.sketch.sketch_drafts import handle_draft
+from cadenza_backend.sketch.sketch_prompts import handle_sketch_prompt
 from cadenza_backend.contracts_bridge import CadenzaError
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
 from cadenza_contracts.assembly_commands import AssemblyCommand, AssemblyCapabilitiesRequest
-from cadenza_backend.assembly_commands import capabilities as assembly_capabilities, handle_assembly_command
+from cadenza_backend.assembly.assembly_commands import capabilities as assembly_capabilities, handle_assembly_command
 from cadenza_contracts.messages import AssemblyPrompt
 from cadenza_contracts.assembly_commands import AssemblyPromptCapabilitiesRequest
-from cadenza_backend.assembly_prompts import discovery as assembly_prompt_capabilities, handle_assembly_prompt
-from cadenza_backend.part_commands import create_part, prompt_part, rename_part
-from cadenza_backend.multipart_commands import capabilities as multipart_capabilities, start_run, stop_run
-from cadenza_backend import multipart_plans
+from cadenza_backend.assembly.assembly_prompts import discovery as assembly_prompt_capabilities, handle_assembly_prompt
+from cadenza_backend.parts.part_commands import create_part, prompt_part, rename_part
+from cadenza_backend.assembly.multipart_commands import capabilities as multipart_capabilities, start_run, stop_run
+from cadenza_backend.assembly import multipart_plans
 from cadenza_contracts.messages import MultipartPrompt
 from cadenza_contracts.multipart_commands import MultipartPlanDecision, MultipartPlanRevise, MultipartPromptCapabilitiesRequest, MultipartPlanningStatus
 from cadenza_contracts.multipart_commands import MultipartCreate, MultipartCancel, MultipartCapabilitiesRequest, MultipartStatus
-from cadenza_backend.part_views import router as part_view_router, view_part
+from cadenza_backend.parts.part_views import router as part_view_router, view_part
 from cadenza_contracts.messages import PartPrompt
 from cadenza_contracts.part_commands import PartCreate, PartRename, PartViewRequest, PartCapabilitiesRequest, PartCapabilitiesResponse, PartCapabilitiesV2Response, PartCapabilitiesV3Response
 from cadenza_contracts.messages import DesignPrompt, PromptCapabilitiesRequest, PromptCapabilitiesResponse
 from cadenza_contracts.hollowing import PostBoreCapabilitiesRequest, PostBoreCapabilitiesResponse, HollowBossCapabilitiesRequest, HollowBossCapabilitiesResponse, HollowCapabilitiesRequest, HollowCapabilitiesResponse, HollowHoleCapabilitiesRequest, HollowHoleCapabilitiesResponse
 from cadenza_contracts.edge_modifiers import ChamferCapabilitiesRequest, ChamferCapabilitiesResponse, EdgeCapabilitiesRequest, EdgeCapabilitiesResponse, EdgeCandidatesRequest
-from cadenza_backend.edge_modifiers import candidates as edge_candidates
+from cadenza_backend.design.edge_modifiers import candidates as edge_candidates
 from cadenza_contracts.feature_capabilities import CapabilitiesRequest, CapabilitiesResponse, feature_capabilities, RevolveCapability
 from cadenza_contracts.feature_capabilities import PatternCapabilitiesRequest, PatternCapabilitiesResponse
 from cadenza_contracts.gear_authoring import GearCapabilitiesRequest, GearCapabilitiesResponse
 
-from cadenza_backend import diagnostics
-from cadenza_backend.diagnostics_api import router as diagnostics_router
-from cadenza_backend.evaluation_view_api import router as evaluation_view_router
-from cadenza_backend import geometry_bridge, geometry_jobs, orchestrator
-from cadenza_backend.design import accept_design, replay_geometry
-from cadenza_backend.geometry_jobs import build_design, probe, GeometryJobError
+from cadenza_backend.diagnostics import diagnostics
+from cadenza_backend.diagnostics.diagnostics_api import router as diagnostics_router
+from cadenza_backend.evaluation.evaluation_view_api import router as evaluation_view_router
+from cadenza_backend.geometry_gateway import geometry_bridge
+from cadenza_backend.geometry_gateway import geometry_jobs
+from cadenza_backend.orchestration import orchestrator
+from cadenza_backend.design.design import accept_design, replay_geometry
+from cadenza_backend.geometry_gateway.geometry_jobs import build_design, probe, GeometryJobError
 from cadenza_backend.wire import Limits
 from cadenza_backend.config import get_settings
 from cadenza_backend.contracts_bridge import CONTRACT_VERSION, ErrorCode
-from cadenza_backend.session import Session, LedgerStore, registry
+from cadenza_backend.state.session import Session, LedgerStore, registry
 from cadenza_backend.wire import (
     ClientHello,
     ClientLog,
@@ -287,6 +290,8 @@ async def ws_endpoint(websocket: WebSocket) -> None:
         multipart_plans.clear_pending(current)
         current.logger.log("session.connected", revision=current.revision, project_id=current.project_id)
         async with current.lock:
+            current.conversation.reset()
+            current.mounting_handoff = None
             current.source_view = None
             current.preview = None
             current.draft = None
@@ -488,7 +493,8 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                 elif isinstance(frame, AssemblyPrompt):
                     async with session.lock:
                         try:
-                            await handle_assembly_prompt(session, frame, emit)
+                            await run_conversation(session, frame, emit,
+                                lambda req, send, client: handle_assembly_prompt(session, req, send, **({"client": client} if client is not None else {})))
                         except CadenzaError as exc:
                             await emit(ErrorMessage(message_id=frame.message_id, code=exc.code, message=exc.message, interference=exc.interference))
 
@@ -510,7 +516,8 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                             elif isinstance(frame, PartRename):
                                 await rename_part(session, frame, emit)
                             elif isinstance(frame, PartPrompt):
-                                await prompt_part(session, frame, emit)
+                                await run_conversation(session, frame, emit,
+                                lambda req, send, client: prompt_part(session, req, send, **({"client": client} if client is not None else {})))
                             else:
                                 await view_part(session, frame, emit)
                         except CadenzaError as exc:
@@ -519,7 +526,9 @@ async def ws_endpoint(websocket: WebSocket) -> None:
                 elif isinstance(frame, DesignPrompt):
                     async with session.lock:
                         try:
-                            await handle_design_prompt(session, frame, emit)
+                            await run_conversation(session, frame, emit,
+                                lambda req, send, client: handle_design_prompt(session, req, send, **({"client": client} if client is not None else {})),
+                                owner=connection_owner)
                         except CadenzaError as exc:
                             await emit(ErrorMessage(message_id=frame.message_id, code=exc.code, message=exc.message, interference=exc.interference))
 
@@ -671,17 +680,26 @@ async def ws_endpoint(websocket: WebSocket) -> None:
 
                 elif isinstance(frame, UserPrompt):
                     async with session.lock:
-                        await orchestrator.handle_prompt(
-                            session,
-                            frame.message_id,
-                            frame.prompt,
-                            frame.targets,
-                            emit,
-                            images=frame.decoded_images(),
-                            emit_binary=emit_binary,
-                            active_ledger_ids=frame.active_ledger_ids,
-                            preview=frame.preview,
-                        )
+                        handoff = await run_conversation(session, frame, emit,
+                            lambda req, send, client: orchestrator.handle_prompt(
+                                session, req.message_id, req.prompt, req.targets, send,
+                                images=req.decoded_images(), emit_binary=emit_binary,
+                                active_ledger_ids=req.active_ledger_ids, preview=req.preview,
+                                **({"client": client} if client is not None else {}),
+                                **({"multipart": True} if req.conversation and req.conversation.version == 2 else {})))
+                        if handoff is not None:
+                            assistant_turns = session.conversation.scope_turns
+                    if handoff is not None:
+                        try:
+                            handoff.receive("multipart_planner", session.revision)
+                            mode = "add_group" if session.store.ledger.assembly is not None else "initialize"
+                            planner_request = MultipartPrompt(message_id=frame.message_id,
+                                primary_ledger_id=session.primary_ledger_id, base_revision=handoff.revision,
+                                mode=mode, prompt=frame.prompt, images=frame.images)
+                            multipart_plans.start_planning(session, planner_request, emit, connection_owner,
+                                from_assistant=True, prior_turns=assistant_turns[:-1])
+                        except CadenzaError as exc:
+                            await emit(ErrorMessage(message_id=frame.message_id, code=exc.code, message=exc.message))
 
                 elif isinstance(frame, ClientLog):
                     session.logger.log("client_log", level=frame.level, message_id=frame.message_id, message=frame.message, data=frame.data)
@@ -709,3 +727,5 @@ async def ws_endpoint(websocket: WebSocket) -> None:
         if session:
             await stop_run(session, owner=connection_owner)
             multipart_plans.clear_pending(session, owner=connection_owner)
+            if session.mounting_handoff and session.mounting_handoff.owner is connection_owner:
+                session.mounting_handoff = None

@@ -60,7 +60,7 @@ and a `match` arm, not new architecture. Budget one afternoon per feature kind.
    "length - 2*inset"` is not a thing). draftsmith needed an AST-allowlist
    evaluator for that; we are not paying for one in a prototype.
 4. **The build123d call sites are the trust boundary** and they are ordinary
-   reviewed code in `geometry/`. That is the entire security story, and it fits
+   reviewed code in `geometry_engine/`. That is the entire security story, and it fits
    in a sentence — which is the point.
 
 > A build123d script *can* still be shown to the user, as a read-only "here is
@@ -68,7 +68,7 @@ and a `match` arm, not new architecture. Budget one afternoon per feature kind.
 > never a mechanism: nothing ever reads it back.
 
 **Translator input schema:** `cadenza_contracts.ledger.Ledger`. **Owned by the
-architect** (`shared/`), implemented by Dev B in `geometry/`, consumed by Dev A.
+architect** (`shared/`), implemented by Dev B in `geometry_engine/`, consumed by Dev A.
 Neither dev may add a field to it locally.
 
 ---
@@ -116,7 +116,7 @@ pool. The synchronous geometry library remains the implementation inside each ch
 | `shared/cadenza_contracts/` | Architect | Ledger, patch semantics + apply, geometry `Protocol`, every WS frame, error codes, golden fixtures | pydantic, jsonpatch |
 | `shared/ts/` | Architect | TypeScript mirror of the same, plus the binary frame decoder | nothing |
 | `backend/` | **Dev A** | FastAPI app, `/ws` handler, session store, LangGraph orchestrator, Agents (Architect, Draftsman, Machinist, Librarian, Assembler) | `cadenza_contracts`, `cadenza_geometry` (via the Protocol only) |
-| `geometry/` | **Dev B** | Ledger→build123d translator, GLB/STEP export, spatial lookup, face attribution | `cadenza_contracts`, build123d |
+| `geometry_engine/` | **Dev B** | Ledger→build123d translator, GLB/STEP export, spatial lookup, face attribution | `cadenza_contracts`, build123d |
 | `web/` | **Dev C** | React app, Three.js viewport, WS client, Point & Speak UI, feature tree | `@cadenza/shared` |
 
 **Dev A never imports build123d. Dev B never imports FastAPI or an LLM SDK.
@@ -161,7 +161,7 @@ its obvious neighbours ("add a second hole", "bolt these together").
 
 `gear` is the one that proves the widening claim above, so it is worth saying
 what it actually cost: a schema entry, a translator branch, and one new module
-of planar maths (`geometry/cadenza_geometry/gear.py`). No kernel feature, no new
+of planar maths (`geometry_engine/cadenza_geometry/gear.py`). No kernel feature, no new
 solid-modelling operation — a spur gear is a closed 2D outline that gets
 extruded, exactly like FreeCAD's own gear workbenches build one. The involute
 lives in the profile; the solid step is the same `extrude` a sketched pocket

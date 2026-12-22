@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { imageFilesFrom } from "../lib/image";
-import { useStore } from "../lib/store";
+import { composerSourceTarget, unifiedPartVersion, useStore } from "../lib/store";
 import { assemblyRows } from "../lib/assembly";
 
 function describe(sel: NonNullable<ReturnType<typeof useStore.getState>["selections"][0]>): string {
@@ -39,10 +39,18 @@ export function Composer({ active = true }: { active?: boolean }) {
   const submitComposer = useStore((s) => s.submitComposer);
   const selections = useStore((s) => s.selections);
   const newPartName = useStore(s => s.newPartName);
+  const partQuestion = useStore(s => s.partPromptContext?.question);
+  const chat = useStore(s => s.chatContext);
+  const unifiedChat = useStore(s => s.unifiedChat);
+  const creationReady = useStore(s => unifiedPartVersion(s) !== null);
+  const simplifiedThreads = useStore(s => s.chatSimplifiedThreads);
   const sourceLoading = useStore(s => s.sourceLoading);
   const selectedSourceId = useStore(s => s.selectedSourceId);
   const partAvailable = useStore(s => !!s.partCapabilities);
-  const featureTarget = useStore(s => s.featurePromptTarget);
+  const storedFeatureTarget = useStore(s => s.featurePromptTarget);
+  const sourceChatAvailable = useStore(s => s.sourceChatAvailable);
+  useStore(s => s.sessionRevision);
+  useStore(s => s.selectedSourcePath);
   const featureBlocked = useStore(s => s.featurePromptBlocked);
   const explicitScope = useStore(s => s.explicitSourceScope);
   const assemblyTarget = useStore(s => s.assemblyPromptTarget);
@@ -51,6 +59,8 @@ export function Composer({ active = true }: { active?: boolean }) {
   const primaryId = useStore(s => s.primaryLedgerId);
   const featureAvailable = useStore(s => s.featurePromptAvailable);
   const ledgers = useStore(s => s.ledgers);
+  const featureTarget = storedFeatureTarget ?? (selectedSourceId && sourceChatAvailable && unifiedChat && !newPartName && !assemblyTarget
+    ? composerSourceTarget(useStore.getState()) : null);
   const clearFeatureTarget = useStore(s => s.startFeaturePrompt);
   const select = useStore((s) => s.select);
 
@@ -92,13 +102,14 @@ export function Composer({ active = true }: { active?: boolean }) {
   const affected = featureTarget ? rows.filter(row => row.source?.project_id === featureTarget.ledgerId) : [];
   const occurrence = featureTarget?.componentPath ? affected.find(row => row.path === featureTarget.componentPath!.join("/")) : null;
   const scopeSupported = explicitScope || (!featureTarget?.componentPath && affected.length <= 1);
-  const canSend = !multipart.active && !sourceLoading && (!selectedSourceId || !!featureTarget || !!newPartName) && !busy && !preview && !draft && !draftStarting
+  const waitingForCreation = unifiedChat && !newPartName && (!featureTarget || featureTarget.sourceChat) && !assemblyTarget && !creationReady;
+  const canSend = connection === "open" && agentsAvailable && !waitingForCreation && !multipart.active && !sourceLoading && (!selectedSourceId || !!featureTarget || !!newPartName) && !busy && !preview && !draft && !draftStarting
     && !assemblyBlocked && !featureBlocked
     && (assemblyTarget ? !!assemblyCap?.available && connection === "open" && text.trim() !== ""
         && (!attachments.length || assemblyCap.vision_available)
       : newPartName ? partAvailable && agentsAvailable && connection === "open" && text.trim() !== ""
       : featureTarget ? featureAvailable && agentsAvailable && connection === "open" && text.trim() !== ""
-        && scopeSupported && (affected.length <= 1 || featureTarget.sharedConfirmed)
+        && scopeSupported && (affected.length <= 1 || featureTarget.sharedConfirmed || featureTarget.sourceChat)
       : (text.trim() !== "" || attachments.length > 0));
 
   useEffect(() => {
@@ -170,7 +181,7 @@ export function Composer({ active = true }: { active?: boolean }) {
   const send = () => {
     if (!canSend) return;
     submitComposer(text);
-    if (!featureTarget && !newPartName && !assemblyTarget) setText("");
+    if ((!featureTarget || featureTarget.sourceChat) && !newPartName && !assemblyTarget && useStore.getState().busy) setText("");
   };
 
   const primary = primaryId ? ledgers[primaryId] : null;
@@ -185,6 +196,19 @@ export function Composer({ active = true }: { active?: boolean }) {
         dragging ? "border-accent bg-accent/10" : "border-hairline"
       }`}
     >
+      {chat.enabled && <div className="mb-2 text-11" aria-label="Conversation context">
+        {waitingForCreation && <p role="status">Waiting for modelling capabilities. Your message is kept here; reconnect if this persists.</p>}
+        <button type="button" className="text-accent disabled:opacity-40" disabled={busy || !!preview || !!draft || draftStarting || multipart.active || sourceLoading || connection !== "open"}
+          onClick={() => useStore.getState().newChatTopic()}>New topic</button>
+        {!unifiedChat && chat.response?.question && <div role="status"><strong>Answering clarification:</strong> reply below, or start a new topic.
+          <details><summary>Review question</summary><p className="max-h-24 overflow-y-auto">{chat.response.question}</p></details></div>}
+        {!unifiedChat && chat.response?.simplification_available && <label className="block my-1"><input type="checkbox" checked={simplifiedThreads}
+          disabled={busy || !!preview || connection !== "open"} onChange={event => useStore.getState().setChatSimplifiedThreads(event.target.checked)} /> Allow plain bores / smooth fasteners for this task step (no modeled threads)</label>}
+        {!!chat.response?.pending.length && <details><summary>Task context (review against the current design)</summary>
+          <div className="max-h-24 overflow-y-auto"><p>{chat.response.goal}</p><ul>{chat.response.pending.map((item, i) => <li key={i}>{item}</li>)}</ul></div></details>}
+        {!unifiedChat && chat.response?.handoff_name && <button type="button" className="text-accent disabled:opacity-40" disabled={busy || !!preview || !partAvailable}
+          onClick={() => useStore.getState().usePartHandoff()}>Create separate part: {chat.response.handoff_name}</button>}
+      </div>}
       <div className="mb-2 text-11">
         {multipart.active ? <p>Multipart planning is active. <button type="button" className="text-accent" onClick={() => window.dispatchEvent(new Event("cadenza:multipart"))}>
           {multipart.phase === "ready" ? "Review plan" : "Open Plan"}</button>. Discard it before using another AI mode.</p>
@@ -208,11 +232,12 @@ export function Composer({ active = true }: { active?: boolean }) {
       </div>}
       {newPartName && <div className="mb-2 rounded border border-accent/40 p-2 text-11" role="status">
         Create new part: {newPartName}. Existing parts stay unchanged.
+        {partQuestion && <p>Answer the question in chat below. Your original part description is retained.</p>}
         <button type="button" disabled={busy || !!preview} className="ml-2 text-accent"
           onClick={() => useStore.getState().startPartPrompt(null)}>Cancel creation mode</button>
       </div>}
       {featureTarget && <div className="mb-2 rounded border border-accent/40 p-2 text-11" role="status">
-        <div>{featureTarget.postBoreTarget ? "Add post bore" : featureTarget.hollowBossTarget ? "Add mounting post" : featureTarget.hollowFloorTarget ? "Add through-floor hole" : featureTarget.hollowOpening ? "Hollow selected opening" : featureTarget.edge ? featureTarget.edgeOperation === "chamfer" ? "Chamfer selected edge" : "Round selected edge" : featureTarget.face ? featureTarget.face.mode === "edit_feature" ? "Edit this feature" : "Add on this face" : featureTarget.featureId ? "Edit with AI" : "Add with AI"}: {ledgers[featureTarget.ledgerId]?.metadata.name ?? "Part"}
+        <div>{featureTarget.sourceChat ? "Editing" : featureTarget.postBoreTarget ? "Add post bore" : featureTarget.hollowBossTarget ? "Add mounting post" : featureTarget.hollowFloorTarget ? "Add through-floor hole" : featureTarget.hollowOpening ? "Hollow selected opening" : featureTarget.edge ? featureTarget.edgeOperation === "chamfer" ? "Chamfer selected edge" : "Round selected edge" : featureTarget.face ? featureTarget.face.mode === "edit_feature" ? "Edit this feature" : "Add on this face" : featureTarget.featureId ? "Edit with AI" : "Add with AI"}{featureTarget.sourceChat ? " " : ": "}{ledgers[featureTarget.ledgerId]?.metadata.name ?? "Part"}
           {featureTarget.featureId && ` / ${ledgers[featureTarget.ledgerId]?.features.find(f => f.id === featureTarget.featureId)?.name || "Selected feature"}`}</div>
         {occurrence && <p>Selected part: {occurrence.labels.join(" / ")}</p>}
         <p className="text-10 text-ink-3">Dimensions and feature positions use this source's coordinates (mm), not assembly placement. Review before Apply; attachments may reposition connected parts.</p>
@@ -231,8 +256,8 @@ export function Composer({ active = true }: { active?: boolean }) {
             }}>Make selected part independent</button> : <p>Select a placed part in the tree to make only that part independent.</p>}
         </> : <p>{affected.length ? "Geometry used by one placed part." : "Standalone or unplaced source geometry."}</p>}
         {!scopeSupported && <p>Update the backend for contextual or shared AI edits. Numeric controls remain available.</p>}
-        <button disabled={busy || !!preview || !!draft || draftStarting} className="text-accent disabled:opacity-40"
-          onClick={() => clearFeatureTarget(null)}>Clear AI target</button>
+        {storedFeatureTarget && <button disabled={busy || !!preview || !!draft || draftStarting} className="text-accent disabled:opacity-40"
+          onClick={() => clearFeatureTarget(null)}>Clear AI target</button>}
       </div>}
       {featureBlocked && <div className="mb-2 text-11" role="status">
         <p>The part target changed. Choose an AI edit action again.</p>
@@ -241,10 +266,11 @@ export function Composer({ active = true }: { active?: boolean }) {
       </div>}
       {!newPartName && !featureTarget && !featureBlocked && !assemblyTarget && !assemblyBlocked && <div className="mb-2 text-11" role="status">
         <p>{selectedSourceId ? `Viewing part: ${ledgers[selectedSourceId]?.metadata.name}. Choose Add with AI or Edit with AI in Properties.`
+          : unifiedChat ? "Describe what to create or change. Name a separate part when you need one. Review the preview before applying."
           : primary?.assembly ? `General modelling: project context for ${primary.metadata.name}. This is not an edit of a selected instance. Use Properties for an explicit geometry or assembly action.`
           : primary?.features.length ? `General modelling: ${primary.metadata.name}. Additions modify this part; they do not create separate assembly parts.`
           : "General modelling starts a primary part. For an assembly, create independent parts first."}</p>
-        {partAvailable && <button type="button" className="text-accent disabled:opacity-40" disabled={busy || !!preview || !!draft || draftStarting}
+        {!unifiedChat && partAvailable && <button type="button" className="text-accent disabled:opacity-40" disabled={busy || !!preview || !!draft || draftStarting}
           onClick={() => window.dispatchEvent(new Event("cadenza:new-part"))}>New independent part</button>}
       </div>}
       {dragging && (

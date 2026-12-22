@@ -1,6 +1,6 @@
 """The geometry service interface — the boundary between Dev A and Dev B.
 
-Dev B implements `GeometryService` in `cadenza/geometry/`. Dev A imports the
+Dev B implements `GeometryService` in `cadenza/geometry_engine/`. Dev A imports the
 Protocol and nothing else from that package. In milestone 1 it is a plain
 in-process call (same interpreter, same memory) — the blueprint's "sandboxed
 container" is deferred, and safely so, because NO MODEL-AUTHORED CODE IS EVER

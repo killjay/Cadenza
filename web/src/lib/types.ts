@@ -5,6 +5,7 @@ export * from "@cadenza/shared";
 import type { Vec3, Target, SourceFaceContext, PlanarPick, AssemblyCapabilitiesResponse } from "@cadenza/shared";
 
 export interface FeaturePromptTarget {
+  sourceChat?: boolean;
   postBoreTarget?: { post_feature_id: string }; postBoreGeneration?: number;
   hollowBossTarget?: { hollow_feature_id: string }; hollowBossGeneration?: number;
   hollowFloorTarget?: { hollow_feature_id: string }; hollowFloorGeneration?: number;

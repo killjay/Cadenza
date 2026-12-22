@@ -2,13 +2,13 @@ import asyncio
 import json
 from unittest.mock import AsyncMock
 import pytest
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.messages import DesignPrompt
 from cadenza_geometry.edge_references import edge_candidates
 from cadenza_geometry.builder import build_solid
-from geometry.tests.test_hollow_post_bores import document
+from geometry_engine.tests.test_hollow_post_bores import document
 from . import test_edge_modifiers as edges
 
 
@@ -65,7 +65,7 @@ def test_pinned_ai_current_value_and_finished_parent_edits(hollow):
 def test_removed_and_retained_finite_attachment_contact():
     from . import test_planar_attachment_commands as planar
     from .test_hollowing import add as add_hollow
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.design_commands import DesignCommand
     s=planar.fixture();attachment=planar.operation()
     attachment["target_b"]["point"]=[9.5,0,0];attachment["target_a"]["point"]=[-20.5,0,15]

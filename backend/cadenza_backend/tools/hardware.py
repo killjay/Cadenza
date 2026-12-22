@@ -11,6 +11,8 @@ def get_hardware_db_path() -> str:
     return os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "hardware")
 
 class HardwareLookupTool(Tool):
+    """Look up hardware dimensions. Used by: draftsman, machinist."""
+
     name = "lookup_hardware_dimensions"
     description = "Look up standard manufacturing dimensions (clearance hole, tap drill, counterbore, etc.) for a specific fastener. Use this whenever the user requests standard hardware (e.g., 'M8 bolt hole')."
     schema = {

@@ -16,17 +16,14 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from cadenza_backend import geometry_bridge
-from cadenza_backend.agents.coordinator import AgentKind, route
-from cadenza_backend.agents.draftsman import (
-    DRAFTSMAN_VISION_SYSTEM,
-    build_draftsman_user_message,
-    draftsman_system,
-)
+from cadenza_backend.geometry_gateway import geometry_bridge
+from cadenza_backend.agents.runtime.coordinator import AgentKind, route
+from cadenza_backend.agents.draftsman.draftsman_card import DRAFTSMAN_VISION_SYSTEM, draftsman_system
+from cadenza_backend.agents.draftsman.draftsman_client import build_draftsman_user_message
 from cadenza_backend.app import app
 from cadenza_backend.contracts_bridge import CONTRACT_VERSION, empty_ledger
-from cadenza_backend.orchestrator import handle_prompt
-from cadenza_backend.session import Session
+from cadenza_backend.orchestration.orchestrator import handle_prompt
+from cadenza_backend.state.session import Session
 from cadenza_backend.wire import (
     MAX_IMAGE_BYTES,
     InlineImage,

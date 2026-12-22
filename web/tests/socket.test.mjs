@@ -36,7 +36,7 @@ async function setup() {
   };
   const ready = (ws, revision, kinds = ["glb", "step"]) => ws.receive({ type: "geometry.ready", revision,
     blobs: kinds.map(artifact => ({ artifact, bytes: 3 })) });
-  return { socket, connect, frames, geometry, blob, ready };
+  return { socket, connect, frames, geometry, blob, ready, handlers };
 }
 
 test("transient plan commands are never queued or replayed after disconnect", async () => {
@@ -90,4 +90,36 @@ test("new ledger generation invalidates pending old blobs; empty undo needs no b
   assert.equal(s.geometry[0].revision, 4);
   s.socket.undo(undefined, 4);
   assert.equal(ws.sent.at(-1).base_revision, 4);
+});
+
+
+test("conversation hook enriches prompt once and disconnected prompts never replay", async () => {
+  const s = await setup();
+  let count = 0;
+  s.handlers.preparePrompt = frame => { count++; return { ...frame, conversation: { topic_id: "topic_test", new_topic: true } }; };
+  const prompt = { type: "user.prompt", message_id: "msg_1", prompt: "A", targets: [] };
+  s.socket.send(prompt);
+  assert.equal(count, 0);
+  const ws = s.connect();
+  assert.equal(ws.sent.some(f => f.message_id === "msg_1"), false);
+  s.socket.send(prompt);
+  assert.equal(count, 1);
+  assert.equal(ws.sent.at(-1).conversation.topic_id, "topic_test");
+  ws.receive({ type: "conversation.state", message_id: "msg_1", topic_id: "topic_test" });
+  assert.equal(s.frames.at(-1).type, "conversation.state");
+  ws.readyState = 3;
+  s.socket.send({ ...prompt, message_id: "msg_2" });
+  const next = s.connect();
+  assert.equal(next.sent.some(f => f.message_id === "msg_2"), false);
+});
+
+test("general chat reports a send failure and does not replay it", async () => {
+  const s = await setup();
+  assert.equal(s.socket.sendPrompt({ prompt: "Create MotorFlange" }), undefined);
+  const ws = s.connect();
+  assert.equal(ws.sent.some(f => f.type === "user.prompt"), false);
+  ws.send = () => { throw Error("connection closed during send"); };
+  assert.equal(s.socket.sendPrompt({ prompt: "12 mm thick" }), undefined);
+  const next = s.connect();
+  assert.equal(next.sent.some(f => f.type === "user.prompt"), false);
 });

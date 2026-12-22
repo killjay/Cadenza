@@ -11,8 +11,8 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend import design_evaluation as evaluation
-from cadenza_backend.agents.model_client import ModelClient
+from cadenza_backend.evaluation import design_evaluation as evaluation
+from cadenza_backend.agents.runtime.model_client import ModelClient
 
 
 def anthropic_sdk(monkeypatch, response=None, failure=None, tokens=1000):
@@ -545,7 +545,7 @@ def test_failed_step_stops_its_sequence_and_writes_failure(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("corruption", ["stub", "accepted_state", "export", "apply"])
 def test_runner_rejects_stub_mutation_export_and_apply_failure(tmp_path, monkeypatch, corruption):
-    from cadenza_backend.geometry_bridge import BuildOutcome
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
     corpus, contexts, responses = evaluation.load()
     case = next(c for c in corpus.cases if c.id == "SP01")
     step = case.steps[0]
@@ -571,8 +571,8 @@ def test_runner_rejects_stub_mutation_export_and_apply_failure(tmp_path, monkeyp
 
 @pytest.mark.parametrize("failure", ["precommit", "acknowledgement"])
 def test_apply_failure_boundary_and_replay_without_double_accept(monkeypatch, failure):
-    from cadenza_backend import design
-    from cadenza_backend.geometry_bridge import BuildOutcome
+    from cadenza_backend.design import design
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
     from cadenza_contracts.errors import CadenzaError
     from cadenza_contracts.messages import PreviewDecision
     corpus, contexts, _ = evaluation.load()
@@ -620,7 +620,7 @@ def test_cli_live_mode_requires_explicit_route_and_limits(monkeypatch):
 
 
 def test_stale_decision_preserves_accepted_state(monkeypatch):
-    from cadenza_backend import edit_preview
+    from cadenza_backend.design import edit_preview
     from cadenza_contracts.errors import CadenzaError
     from cadenza_contracts.messages import PreviewDecision
     session = evaluation.Session()

@@ -1,0 +1,12 @@
+{
+  "sha256": "50ce7e47bb70407489e51f55390bc35e0b9176fa78272f9287a02f174c3be01f",
+  "images": {
+    "ambiguous.png": "b1e890f0e7532c48632c78a847cbbcea1ed4bc1116b4eba1a576bc88fb311747",
+    "dimensioned.png": "4eaca1379afe52c576a0f7e36cc9412e9673ad55e5d26dc82e325661cca73188"
+  },
+  "authored": "2026-11-14",
+  "mode": "response-free live pilot",
+  "revised": "2026-11-18",
+  "revision": 2,
+  "reason": "Make LPL01 seed bore depth explicit; preserve all geometry expectations"
+}

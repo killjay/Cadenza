@@ -6,11 +6,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from cadenza_backend import sketch_evaluation as evaluation
-from cadenza_backend.agents.model_client import ModelClient, AIError
-from cadenza_backend.geometry_bridge import BuildOutcome
-from cadenza_backend.sketch_intents import compile_intent
-from cadenza_backend.agents.sketch_editor import SketchIntent
+from cadenza_backend.evaluation import sketch_evaluation as evaluation
+from cadenza_backend.agents.runtime.model_client import ModelClient, AIError
+from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
+from cadenza_backend.sketch.sketch_intents import compile_intent
+from cadenza_backend.agents.sketch_editor.sketch_editor_card import SketchIntent
 
 CORPUS = json.loads(evaluation.CORPUS_PATH.read_text())
 CASES = {c["id"]: c for c in CORPUS["cases"]}
@@ -188,7 +188,7 @@ def test_offline_cli_run_has_no_network_and_missing_usage_is_unknown(monkeypatch
 
 
 def test_live_runner_uses_real_client_but_mock_network_and_stops_at_cap(monkeypatch, tmp_path):
-    from cadenza_backend.agents import model_client
+    from cadenza_backend.agents.runtime import model_client
     settings = model_client.get_settings().model_copy(update={"openrouter_api_key": "fixture",
         "openrouter_base_url": "https://openrouter.ai/api/v1"})
     monkeypatch.setattr(model_client, "get_settings", lambda: settings)

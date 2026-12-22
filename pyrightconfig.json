@@ -1,7 +1,7 @@
 {
     "extraPaths": [
         "./backend",
-        "./geometry",
+        "./geometry_engine",
         "./shared"
     ]
 }

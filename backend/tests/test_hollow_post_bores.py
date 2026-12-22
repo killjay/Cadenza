@@ -3,10 +3,10 @@ import json
 import math
 from unittest.mock import AsyncMock
 import pytest
-from cadenza_backend.session import Session
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
+from cadenza_backend.state.session import Session
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import DesignPrompt
 from cadenza_contracts.errors import CadenzaError
@@ -33,7 +33,7 @@ def update(fid,d=4,mode="blind",depth: float | None=10):
 
 def test_numeric_lifecycle_dependencies_and_v11_export(tmp_path):
     from build123d import import_step, GeomType
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     s=setup();before=s.snapshot()
     asyncio.run(handle_design_command(s,command(s,[add()]),discard));assert s.preview and s.snapshot()==before
     assert any("bore" in line for line in s.preview.message.checks)
@@ -61,7 +61,7 @@ def test_numeric_lifecycle_dependencies_and_v11_export(tmp_path):
 
 @pytest.mark.parametrize("failure",["radial_wall","blind_web","parent_height","parent_diameter","parent_suppress","parent_remove","duplicate","stale","timeout","cancel","conflict"])
 def test_failures_preserve_accepted_state(monkeypatch,failure):
-    from cadenza_backend import design_commands
+    from cadenza_backend.design import design_commands
     s=setup();apply(s,[add()]);before=s.snapshot();fid=s.store.ledger.features[-1].id
     operations=[update(fid)]
     if failure=="radial_wall":operations=[update(fid,d=8)]
@@ -132,7 +132,7 @@ def test_pin_inside_bore_whole_assembly_interference(operation):
 
 
 def test_shared_consent_and_private_nested_copy(tmp_path):
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.assembly_commands import AssemblyCommand
     from cadenza_contracts.design_commands import DesignCommand
     s=setup();source=s.store.ledger;lid=source.project_id
@@ -158,7 +158,7 @@ def test_shared_consent_and_private_nested_copy(tmp_path):
     asyncio.run(handle_design_command(s,req2,discard));decide(s,"apply")
     assert s.stores[lid].ledger.features[-1].model_dump()["parameters"]["diameter"]==3
     assert s.stores[private].ledger.features[-1].model_dump()["parameters"]["diameter"]==4
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     doc=ProjectDocument(document_version=document_version([s.snapshot(),*s.history,*s.redo]),name="Nested mounting posts",
         primary_ledger_id=s.primary_ledger_id,ledgers=s.snapshot(),history=s.history,redo=s.redo)
     repo=ProjectRepository(tmp_path/"nested.sqlite3");pid,_=repo.save(doc,None,0)
@@ -183,7 +183,7 @@ def test_floor_provider_schema_offline(monkeypatch,provider):
     import httpx
     from types import SimpleNamespace
     from .test_model_client_usage import client,install_http
-    from cadenza_backend.agents.hollow_intents import BORE_CARD,BORE_INTENT
+    from cadenza_backend.agents.runtime.hollow_intents import BORE_CARD,BORE_INTENT
     result=dict(kind="proposal",description="4 mm diameter post",diameter=3,mode="blind",depth=8)
     if provider=="anthropic":
         import anthropic
@@ -205,7 +205,7 @@ def test_floor_provider_schema_offline(monkeypatch,provider):
 
 @pytest.mark.parametrize("inline",[False,True])
 def test_general_ai_cannot_author_or_remove_post_bores(inline):
-    from cadenza_backend.edge_modifiers import verify_general_modifier_preservation
+    from cadenza_backend.design.edge_modifiers import verify_general_modifier_preservation
     from copy import deepcopy
     ledger=setup().store.ledger;before=ledger.model_dump(mode="json")
     if inline:before.update(features=[],assembly=dict(parts=[dict(id="part_hollow",features=ledger.model_dump(mode="json")["features"])],components=[]))
@@ -220,7 +220,7 @@ def test_general_ai_cannot_author_or_remove_post_bores(inline):
 
 def test_bore_preserves_existing_exterior_attachment_contact():
     from . import test_planar_attachment_commands as planar
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.design_commands import DesignCommand
     from .test_hollowing import add as add_hollow
     s=planar.fixture()
@@ -241,7 +241,7 @@ def test_bore_preserves_existing_exterior_attachment_contact():
 
 @pytest.mark.parametrize("failure",["timeout","cancel","stale"])
 def test_post_probe_failure_never_calls_ai(monkeypatch,failure):
-    from cadenza_backend import design_prompts
+    from cadenza_backend.design import design_prompts
     s=setup();before=s.snapshot();client=AsyncMock()
     async def inspect(*args):
         if failure=="timeout":raise TimeoutError
@@ -271,7 +271,7 @@ def test_inactive_bore_dependency_and_restore_validation():
 def test_bore_capability_is_separate_and_read_only(monkeypatch):
     from fastapi.testclient import TestClient
     from cadenza_backend import app as transport
-    from cadenza_backend.session import registry
+    from cadenza_backend.state.session import registry
     async def forbidden(*args,**kwargs):raise AssertionError("Discovery cannot build")
     monkeypatch.setattr(transport,"build_design",forbidden)
     s=registry.create("Bore capability");before=s.snapshot()

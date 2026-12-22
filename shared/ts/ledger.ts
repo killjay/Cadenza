@@ -144,6 +144,7 @@ export interface ProfileFeature extends FeatureBase {
 }
 
 export interface ThreadedHoleParameters {
+  modeled_thread?: "6x1" | null;
   designation: string;
   pitch: number | null;
   diameter: number;
@@ -152,6 +153,8 @@ export interface ThreadedHoleParameters {
 }
 
 export interface FastenerParameters {
+  modeled_thread?: "6x1" | null;
+  thread_length?: number | null;
   designation: string;
   diameter: number;
   length: number;
@@ -461,6 +464,11 @@ export interface Ledger {
   metadata: Metadata;
   features: Feature[];
   assembly: Assembly | null;
+  engine_recipe?: {
+    version: 1;
+    dimensions: { piston_diameter: number; stroke: number; piston_origin: "user" | "default"; stroke_origin: "user" | "default" };
+    bindings: Record<string, { source_id: string; component_id: string; features: Record<string, string> }>;
+  };
   /** Optional on older documents; saved annotations can become unresolved. */
   surface_references?: Record<string, SurfaceReference>;
   /** Optional on older documents; numeric features are resolved by the server. */

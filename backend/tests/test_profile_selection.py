@@ -6,15 +6,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cadenza_backend import app as transport
-from cadenza_backend.agents.model_client import ModelClient
-from cadenza_backend.geometry_bridge import probe
-from cadenza_backend.orchestrator import handle_prompt
-from cadenza_backend.session import Session, LedgerStore, registry
-from cadenza_backend.design import accept_design
-from cadenza_backend.geometry_jobs import build_design
-from cadenza_backend.projects import ProjectRepository
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.surface_references import resolve_surface_target
+from cadenza_backend.agents.runtime.model_client import ModelClient
+from cadenza_backend.geometry_gateway.geometry_bridge import probe
+from cadenza_backend.orchestration.orchestrator import handle_prompt
+from cadenza_backend.state.session import Session, LedgerStore, registry
+from cadenza_backend.design.design import accept_design
+from cadenza_backend.geometry_gateway.geometry_jobs import build_design
+from cadenza_backend.state.projects import ProjectRepository
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.design.surface_references import resolve_surface_target
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import Target, PreviewDecision
 from cadenza_contracts.surface_reference import SurfaceReference

@@ -3,13 +3,13 @@ import json
 
 import pytest
 
-from cadenza_backend import graph
-from cadenza_backend.agents import librarian
-from cadenza_backend.agents.model_client import ModelClient
+from cadenza_backend.orchestration import graph
+from cadenza_backend.agents.librarian import librarian_client as librarian
+from cadenza_backend.agents.runtime.model_client import ModelClient
 from cadenza_backend.contracts_bridge import ErrorCode
-from cadenza_backend.geometry_bridge import BuildOutcome
-from cadenza_backend.orchestrator import handle_prompt
-from cadenza_backend.session import LedgerStore, Session
+from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
+from cadenza_backend.orchestration.orchestrator import handle_prompt
+from cadenza_backend.state.session import LedgerStore, Session
 from cadenza_backend.wire import Target
 
 

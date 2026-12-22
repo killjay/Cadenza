@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from cadenza_backend.design_commands import compile_command, handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.session import Session, LedgerStore
+from cadenza_backend.design.design_commands import compile_command, handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.state.session import Session, LedgerStore
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.ledger import Ledger, CircularPatternFeature
@@ -217,7 +217,7 @@ def test_named_seed_driver_and_other_source_ownership():
 
 
 def test_legacy_project_history_and_redo_roundtrip(tmp_path):
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.project import ProjectDocument, load_document
     raw = source().model_dump(mode="json")
     raw["features"].append(dict(id="feat_pattern", kind="circular_pattern", operation="subtract",
@@ -254,7 +254,7 @@ def test_linear_update_ai_and_direct_geometry_parity():
 
 @pytest.mark.parametrize("valid", [True, False])
 def test_legacy_embedded_pattern_edits_receive_effect_verification(valid):
-    from cadenza_backend.edit_preview import verify_edit
+    from cadenza_backend.design.edit_preview import verify_edit
     features = source().model_dump(mode="json")["features"]
     before = Ledger.model_validate({"assembly": {"parts": [dict(id="part_plate", features=features)],
         "components": [dict(id="comp_plate", part_id="part_plate")]}})

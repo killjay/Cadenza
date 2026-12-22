@@ -180,6 +180,7 @@ class MultipartPrompt(MultipartPlanRequest):
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
     images: list[InlineImage] = Field(default_factory=list, max_length=MAX_IMAGES)
     reply_to: str | None = Field(default=None, min_length=1, max_length=200)
+    mounting_handoff: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
     @model_validator(mode="after")
     def valid_turn(self):
@@ -187,12 +188,25 @@ class MultipartPrompt(MultipartPlanRequest):
             raise ValueError("Describe the intended parts and placements")
         if self.reply_to and self.images:
             raise ValueError("Discard and start again to change reference images")
+        if self.mounting_handoff and (self.reply_to or self.images):
+            raise ValueError("A mounting handoff can only start planning with its original images")
         return self
+
+
+class ConversationControl(StrictModel):
+    version: Literal[1, 2] = 1
+    part_creation_version: Literal[1, 2, 3] = 1
+    choice_id: str | None = Field(default=None, min_length=1, max_length=64)
+    simplified_threads: bool = False
+    topic_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    reply_to: str | None = Field(default=None, min_length=1, max_length=100)
+    new_topic: bool = False
 
 
 class UserPrompt(_Msg):
     """The one message that drives everything. `target` present => Point & Speak."""
 
+    conversation: ConversationControl | None = None
     type: Literal["user.prompt"] = "user.prompt"
     message_id: str
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
@@ -239,6 +253,8 @@ class SourceEditContext(StrictModel):
 
 
 class DesignPrompt(_Msg):
+    source_chat: bool = Field(default=False, strict=True)
+    conversation: ConversationControl | None = None
     type: Literal["design.prompt"] = "design.prompt"
     message_id: str = Field(min_length=1, max_length=200)
     base_revision: int = Field(strict=True, ge=0)
@@ -258,6 +274,9 @@ class DesignPrompt(_Msg):
 
     @model_validator(mode="after")
     def face_target(self):
+        if self.source_chat and (self.feature_id or self.face or self.edge or self.edge_operation or self.hollow_opening
+                                 or self.hollow_floor_target or self.post_bore_target or self.hollow_boss_target):
+            raise ValueError("Source chat cannot override an explicit feature or surface target")
         if self.post_bore_target and (self.hollow_boss_target or self.hollow_floor_target or self.hollow_opening or self.feature_id or self.face or self.edge or self.edge_operation):
             raise ValueError("Choose one post-bore owner or one existing feature")
         if self.hollow_boss_target and (self.hollow_floor_target or self.hollow_opening or self.feature_id or self.face or self.edge or self.edge_operation):
@@ -293,6 +312,7 @@ class DesignPrompt(_Msg):
 
 
 class AssemblyPrompt(StrictModel):
+    conversation: ConversationControl | None = None
     type: Literal["design.assembly.prompt"] = "design.assembly.prompt"
     message_id: str = Field(min_length=1, max_length=200)
     base_revision: int = Field(ge=0)
@@ -313,6 +333,7 @@ class AssemblyPrompt(StrictModel):
 
 class PartPrompt(PartRequest):
     creation_version: CreationVersion = 1
+    conversation: ConversationControl | None = None
     type: Literal["design.part.prompt"] = "design.part.prompt"
     prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
     images: list[InlineImage] = Field(default_factory=list, max_length=MAX_IMAGES)
@@ -331,6 +352,7 @@ class PromptCapabilitiesRequest(_Msg):
 
 
 class PromptCapabilitiesResponse(_Msg):
+    source_chat: Literal[True] = True
     type: Literal["design.prompt.capabilities"] = "design.prompt.capabilities"
     message_id: str
     session_id: str
@@ -483,6 +505,8 @@ class Limits(_Msg):
 
 
 class SessionReady(_Msg):
+    conversation_version: Literal[1] = 1
+    unified_chat: bool = True
     type: Literal["session.ready"] = "session.ready"
     session_id: str
     contract_version: str = CONTRACT_VERSION
@@ -516,6 +540,28 @@ class AgentStatus(_Msg):
     phase: AgentPhase
     detail: str = ""
     elapsed_ms: int = 0
+
+
+class ClarificationChoice(StrictModel):
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+    label: str = Field(min_length=1, max_length=120)
+    answer: str = Field(min_length=1, max_length=500)
+
+
+class ConversationState(_Msg):
+    choices: list[ClarificationChoice] = Field(default_factory=list, max_length=4)
+    simplification_available: bool = False
+    type: Literal["conversation.state"] = "conversation.state"
+    message_id: str
+    session_id: str
+    topic_id: str | None = None
+    revision: int
+    reply_to: str | None = None
+    question: str | None = None
+    goal: str = ""
+    pending: list[str] = Field(default_factory=list)
+    handoff_name: str | None = None
+    mounting_handoff: str | None = None
 
 
 class AgentMessage(_Msg):
@@ -690,6 +736,7 @@ ServerMessage = Annotated[
         PromptCapabilitiesResponse,
         AgentStatus,
         AgentMessage,
+        ConversationState,
         LedgerUpdated,
         GeometryReady,
         GeometryFailed,
@@ -810,7 +857,7 @@ __all__ = [
     "SessionReady",
     "AgentPhase",
     "AgentStatus",
-    "AgentMessage",
+    "AgentMessage", "ConversationControl", "ConversationState", "ClarificationChoice",
     "LedgerUpdated",
     "ArtifactKind",
     "BlobRef",

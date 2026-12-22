@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend import design_prompts as prompts
-from cadenza_backend.session import LedgerStore, Session
+from cadenza_backend.design import design_prompts as prompts
+from cadenza_backend.state.session import LedgerStore, Session
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import DesignPrompt, PromptCapabilitiesResponse
@@ -130,7 +130,7 @@ def test_clarification_cannot_mutate(result, monkeypatch):
 
 
 def test_shared_native_preview_cancel_and_apply():
-    from cadenza_backend.edit_preview import decide_preview
+    from cadenza_backend.design.edit_preview import decide_preview
     from cadenza_contracts.messages import PreviewDecision
     async def run():
         session = fixture(); before = session.snapshot(); req = request(session,

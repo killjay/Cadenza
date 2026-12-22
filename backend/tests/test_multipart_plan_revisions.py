@@ -8,8 +8,9 @@ from time import monotonic
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend import multipart_plans as plans, multipart_commands as commands
-from cadenza_backend.session import Session
+from cadenza_backend.assembly import multipart_plans as plans
+from cadenza_backend.assembly import multipart_commands as commands
+from cadenza_backend.state.session import Session
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.messages import parse_client_message
 from cadenza_contracts.multipart_commands import MultipartPlanResponse, MultipartPlanRevise

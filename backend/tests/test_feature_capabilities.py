@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 from cadenza_backend import app as transport
-from cadenza_backend.session import registry
+from cadenza_backend.state.session import registry
 
 
 def test_capability_discovery_is_opt_in_and_read_only(monkeypatch):

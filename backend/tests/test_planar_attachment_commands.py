@@ -5,12 +5,12 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from cadenza_backend import assembly_commands as commands
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.geometry_jobs import inspect
-from cadenza_backend.projects import ProjectRepository
-from cadenza_backend.session import Session, LedgerStore
+from cadenza_backend.assembly import assembly_commands as commands
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.geometry_gateway.geometry_jobs import inspect
+from cadenza_backend.state.projects import ProjectRepository
+from cadenza_backend.state.session import Session, LedgerStore
 from cadenza_contracts.assembly_commands import AssemblyCommand, AssemblyCapabilitiesRequest
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.errors import CadenzaError
@@ -72,7 +72,7 @@ def test_real_worker_capture_preview_edit_history_and_persistence(tmp_path, ai):
             operations=[dict(op="set_dimension", feature_id="feat_stock", parameter="height", value=12)]))
         if ai:
             from unittest.mock import AsyncMock
-            from cadenza_backend.design_prompts import handle_design_prompt
+            from cadenza_backend.design.design_prompts import handle_design_prompt
             from cadenza_contracts.messages import DesignPrompt
             class Offline:
                 complete_json = AsyncMock(return_value=dict(kind="proposal", description="Set height to 12 mm",
@@ -141,7 +141,7 @@ def test_revision_change_during_capture_cannot_publish(monkeypatch):
 
 def test_planar_attachment_ai_edit_refuses_before_inference():
     from unittest.mock import AsyncMock
-    from cadenza_backend.assembly_prompts import handle_assembly_prompt
+    from cadenza_backend.assembly.assembly_prompts import handle_assembly_prompt
     from cadenza_contracts.messages import AssemblyPrompt
     from cadenza_contracts.ledger import Joint
     async def run():

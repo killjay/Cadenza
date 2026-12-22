@@ -7,6 +7,19 @@ BASE = dict(type="design.prompt", message_id="msg_ai", base_revision=0, ledger_i
             scope="source", prompt="Set height to 30 mm")
 
 
+@pytest.mark.parametrize("change", [dict(source_chat="true"), dict(source_chat=True,feature_id="feat_stock"),
+    dict(source_chat=True,post_bore_target=dict(post_feature_id="feat_post"))])
+def test_source_chat_cannot_override_explicit_targets(change):
+    with pytest.raises(ValidationError): parse_client_message({**BASE, **change})
+
+
+def test_source_chat_is_opt_in_and_advertised():
+    from cadenza_contracts.messages import PromptCapabilitiesResponse
+    assert not DesignPrompt.model_validate(BASE).source_chat
+    assert DesignPrompt.model_validate({**BASE,"source_chat":True}).source_chat
+    assert PromptCapabilitiesResponse(message_id="m",session_id="s").source_chat
+
+
 @pytest.mark.parametrize("change", [dict(base_revision=True), dict(base_revision="0"), dict(base_revision=-1),
     dict(scope="instance"), dict(prompt=" "), dict(prompt="x" * 4001), dict(ledger_id=""),
     dict(feature_id="face_7"), dict(patch=[]), dict(images=[{}]), dict(active_ledger_ids=[])])

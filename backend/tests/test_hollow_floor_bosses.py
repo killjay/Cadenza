@@ -2,10 +2,10 @@ import asyncio
 import json
 from unittest.mock import AsyncMock
 import pytest
-from cadenza_backend.session import Session
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
+from cadenza_backend.state.session import Session
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import DesignPrompt
 from cadenza_contracts.errors import CadenzaError
@@ -31,7 +31,7 @@ def apply(session,operations):
 
 def test_numeric_lifecycle_upstream_and_export(tmp_path):
     from build123d import import_step
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     s=setup();before=s.snapshot();req=command(s,[add()])
     asyncio.run(handle_design_command(s,req,discard));assert s.preview and s.snapshot()==before
     assert any("mounting posts" in line for line in s.preview.message.checks)
@@ -59,7 +59,7 @@ def test_numeric_lifecycle_upstream_and_export(tmp_path):
 
 @pytest.mark.parametrize("failure",["overlap","clearance","stale","timeout","cancel","conflict"])
 def test_atomic_failure(monkeypatch,failure):
-    from cadenza_backend import design_commands
+    from cadenza_backend.design import design_commands
     s=setup();apply(s,[add()]);before=s.snapshot();fid=s.store.ledger.features[-1].id
     req=command(s,[add(4,[37,0]) if failure=="clearance" else add()])
     if failure=="stale":req.base_revision=99
@@ -87,7 +87,7 @@ def test_pinned_ai_create_edit_and_invalid_output():
 
 
 def test_shared_consent_and_private_nested_copy(tmp_path):
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.assembly_commands import AssemblyCommand
     from cadenza_contracts.design_commands import DesignCommand
     s=setup();source=s.store.ledger;lid=source.project_id
@@ -113,7 +113,7 @@ def test_shared_consent_and_private_nested_copy(tmp_path):
     asyncio.run(handle_design_command(s,req2,discard));decide(s,"apply")
     assert s.stores[lid].ledger.features[-1].model_dump()["parameters"]["diameter"]==4
     assert s.stores[private].ledger.features[-1].model_dump()["parameters"]["diameter"]==6
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     doc=ProjectDocument(document_version=document_version([s.snapshot(),*s.history,*s.redo]),name="Nested mounting posts",
         primary_ledger_id=s.primary_ledger_id,ledgers=s.snapshot(),history=s.history,redo=s.redo)
     repo=ProjectRepository(tmp_path/"nested.sqlite3");pid,_=repo.save(doc,None,0)
@@ -138,7 +138,7 @@ def test_floor_provider_schema_offline(monkeypatch,provider):
     import httpx
     from types import SimpleNamespace
     from .test_model_client_usage import client,install_http
-    from cadenza_backend.agents.hollow_intents import BOSS_CARD,BOSS_INTENT
+    from cadenza_backend.agents.runtime.hollow_intents import BOSS_CARD,BOSS_INTENT
     result=dict(kind="proposal",description="4 mm diameter post",diameter=4,height=10,center_uv=[0,0])
     if provider=="anthropic":
         import anthropic
@@ -175,7 +175,7 @@ def test_ai_admission_and_stale_result_are_atomic(failure):
 
 @pytest.mark.parametrize("inline",[False,True])
 def test_general_ai_cannot_author_or_remove_floor_bosses(inline):
-    from cadenza_backend.edge_modifiers import verify_general_modifier_preservation
+    from cadenza_backend.design.edge_modifiers import verify_general_modifier_preservation
     from copy import deepcopy
     ledger=setup().store.ledger;before=ledger.model_dump(mode="json")
     if inline:before.update(features=[],assembly=dict(parts=[dict(id="part_hollow",features=ledger.model_dump(mode="json")["features"])],components=[]))
@@ -214,7 +214,7 @@ def test_holes_can_follow_posts_and_ai_clarification_does_not_mutate():
 
 def test_post_preserves_existing_exterior_attachment_contact():
     from . import test_planar_attachment_commands as planar
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.design_commands import DesignCommand
     from .test_hollowing import add as add_hollow
     s=planar.fixture()

@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from cadenza_backend.agents.model_client import ModelClient
+from cadenza_backend.agents.runtime.model_client import ModelClient
 from cadenza_backend.contracts_bridge import CadenzaError, Ledger, PatchOp
-from cadenza_backend.design import accept_design, build_design, stage_operations
-from cadenza_backend.edit_preview import decide_preview, preview_parameter, publish_preview
-from cadenza_backend.projects import ProjectRepository
-from cadenza_backend.session import LedgerStore, Session
+from cadenza_backend.design.design import accept_design, build_design, stage_operations
+from cadenza_backend.design.edit_preview import decide_preview, preview_parameter, publish_preview
+from cadenza_backend.state.projects import ProjectRepository
+from cadenza_backend.state.session import LedgerStore, Session
 from cadenza_contracts.messages import ParameterEdit, PreviewDecision
 from cadenza_contracts.project import ProjectDocument
 

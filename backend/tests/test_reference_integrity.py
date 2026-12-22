@@ -1,10 +1,10 @@
 import pytest
 
 from cadenza_backend.contracts_bridge import CadenzaError, PatchOp
-from cadenza_backend.ledger_store import apply_patch as backend_apply
+from cadenza_backend.state.ledger_store import apply_patch as backend_apply
 from cadenza_contracts.patch import apply_patch as shared_apply
-from cadenza_backend.design import build_design
-from cadenza_backend.session import Session
+from cadenza_backend.design.design import build_design
+from cadenza_backend.state.session import Session
 
 
 @pytest.mark.parametrize("apply", [backend_apply, shared_apply])
@@ -53,7 +53,7 @@ def test_missing_reference_and_cycle_are_rejected_atomically(apply, plate_ledger
 
 
 def test_external_cycle_is_rejected_before_kernel(monkeypatch):
-    from cadenza_backend import geometry_bridge
+    from cadenza_backend.geometry_gateway import geometry_bridge
     session = Session()
     from cadenza_contracts.ledger import Ledger
     child = Ledger()

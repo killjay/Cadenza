@@ -12,7 +12,7 @@ from cadenza_contracts.references import validate_references
 
 class ProjectDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    document_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] = 1
+    document_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] = 1
     name: str = Field(min_length=1, max_length=200)
     primary_ledger_id: str
     ledgers: dict[str, Ledger]
@@ -35,6 +35,8 @@ class ProjectDocument(BaseModel):
             for lid, ledger in snapshot.items():
                 if ledger.project_id != lid or ledger.revision != revision:
                     raise ValueError("Inconsistent ledger identity or snapshot revision")
+                if ledger.engine_recipe is not None and (self.document_version < 15 or lid != self.primary_ledger_id):
+                    raise ValueError("Saved engine intent requires the primary ledger and project document version 15")
                 if self.document_version < 14 and has_edge_version(ledger, 7):
                     raise ValueError("Rounded rectangular rim references require project document version 14")
                 if self.document_version < 13 and has_edge_version(ledger, 6):
@@ -66,7 +68,7 @@ class ProjectDocument(BaseModel):
 
 
 def load_document(raw: dict[str, Any]) -> ProjectDocument:
-    """Accept versions 1-14 or an explicit legacy single-ledger JSON document."""
+    """Accept versions 1-15 or an explicit legacy single-ledger JSON document."""
     data = deepcopy(raw)
     if "document_version" not in data and data.get("schema_version") == 1:
         ledger = Ledger.model_validate(data)
@@ -95,7 +97,9 @@ def has_revolve_identity(ledger: Ledger) -> bool:
         for group in groups for f in group)
 
 
-def document_version(snapshots: list[dict[str, Ledger]]) -> Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]:
+def document_version(snapshots: list[dict[str, Ledger]]) -> Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]:
+    if any(l.engine_recipe is not None for snapshot in snapshots for l in snapshot.values()):
+        return 15
     if any(has_edge_version(l, 7) for snapshot in snapshots for l in snapshot.values()):
         return 14
     if any(has_edge_version(l, 6) for snapshot in snapshots for l in snapshot.values()):

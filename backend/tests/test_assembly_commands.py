@@ -5,11 +5,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from cadenza_backend import assembly_commands as commands, geometry_bridge
+from cadenza_backend.assembly import assembly_commands as commands
+from cadenza_backend.geometry_gateway import geometry_bridge
 from cadenza_backend.contracts_bridge import CadenzaError, Ledger
-from cadenza_backend.ledger_store import LedgerStore, apply_patch
-from cadenza_backend.session import Session
-from cadenza_backend.edit_preview import changes_between, decide_preview
+from cadenza_backend.state.ledger_store import LedgerStore, apply_patch
+from cadenza_backend.state.session import Session
+from cadenza_backend.design.edit_preview import changes_between, decide_preview
 from cadenza_contracts.assembly_commands import AssemblyCommand
 from cadenza_contracts.messages import PreviewDecision
 
@@ -240,9 +241,9 @@ def test_failed_lifecycle_preserves_state(monkeypatch, failure):
 def test_real_six_instances_source_edit_history_export_reopen(tmp_path, variant):
     from build123d import import_step
     from cadenza_geometry.service import Build123dGeometryService
-    from cadenza_backend.design_commands import handle_design_command
+    from cadenza_backend.design.design_commands import handle_design_command
     from cadenza_contracts.design_commands import DesignCommand, SetDimension
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.project import ProjectDocument
     session = fixture(variant); before = session.snapshot()
     asyncio.run(commands.handle_assembly_command(session, initial(session, 6), discard))
@@ -280,7 +281,7 @@ def test_real_six_instances_source_edit_history_export_reopen(tmp_path, variant)
         operations=[SetDimension(feature_id="feat_stock", parameter="height", value=6)])
     asyncio.run(handle_design_command(session, request, discard))
     assert session.preview is not None
-    from cadenza_backend.edit_preview import pending
+    from cadenza_backend.design.edit_preview import pending
     preview = pending(session); assert preview is not None
     assert any("affects 2 instance(s)" in check for check in preview.message.checks)
     assert preview.outcome.volume_mm3 == pytest.approx(expected + 2*(10+variant)*8*2)
@@ -421,9 +422,9 @@ def test_e2_real_joint_and_nested_cancel_apply_undo():
 def test_e2_eight_leaves_rigid_chain_shared_edits_export_history(tmp_path, variant):
     from build123d import import_step
     from cadenza_geometry.service import Build123dGeometryService
-    from cadenza_backend.design_commands import handle_design_command
+    from cadenza_backend.design.design_commands import handle_design_command
     from cadenza_contracts.design_commands import DesignCommand, SetDimension
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.project import ProjectDocument
     session=fixture(variant)
     extra=Ledger.model_validate(dict(project_id="source_3",metadata=dict(name="Support"),
@@ -502,7 +503,7 @@ def test_e2_eight_leaves_rigid_chain_shared_edits_export_history(tmp_path, varia
 
 @pytest.mark.parametrize("failure", ["stub","timeout","cancel","stale","expired"])
 def test_e2_new_definition_failures_leave_no_orphan(monkeypatch,failure):
-    from cadenza_backend.edit_preview import pending
+    from cadenza_backend.design.edit_preview import pending
     from cadenza_backend.contracts_bridge import ErrorCode
     session,_=established();before=session.snapshot(); request=nested_request(session)
     if failure=="expired":

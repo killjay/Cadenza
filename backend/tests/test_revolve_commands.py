@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend.design_commands import compile_command, handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.session import Session, LedgerStore
+from cadenza_backend.design.design_commands import compile_command, handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.state.session import Session, LedgerStore
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.ledger import Ledger

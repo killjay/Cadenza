@@ -6,11 +6,12 @@ from typing import Awaitable, Callable
 import pytest
 from pydantic import BaseModel
 
-from cadenza_backend import geometry_bridge, graph
-from cadenza_backend.agents.model_client import ModelClient
+from cadenza_backend.geometry_gateway import geometry_bridge
+from cadenza_backend.orchestration import graph
+from cadenza_backend.agents.runtime.model_client import ModelClient
 from cadenza_backend.contracts_bridge import BoxFeature, ErrorCode, Ledger, PatchOp
-from cadenza_backend.design import accept_design, build_design
-from cadenza_backend.session import Session, LedgerStore
+from cadenza_backend.design.design import accept_design, build_design
+from cadenza_backend.state.session import Session, LedgerStore
 from cadenza_backend.wire import AgentStatus, GeometryReady, LedgerUpdated
 
 
@@ -139,7 +140,7 @@ def test_graph_secondary_only_commit_and_failed_build_preservation(monkeypatch, 
 
 
 def test_interruption_before_commit_preserves_state_and_after_commit_can_replay(plate_ledger):
-    from cadenza_backend.design import replay_geometry
+    from cadenza_backend.design.design import replay_geometry
     session = Session()
     staged = session.stage({session.primary_ledger_id: plate_ledger.model_copy(update={"project_id": session.primary_ledger_id})})
     assert session.revision == 0  # staging alone never commits

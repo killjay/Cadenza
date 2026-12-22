@@ -1,6 +1,6 @@
 import pytest
 from cadenza_backend.contracts_bridge import CadenzaError, Ledger
-from cadenza_backend.design_commands import compile_command
+from cadenza_backend.design.design_commands import compile_command
 from cadenza_contracts.design_commands import DesignCommand
 
 class DummyStore:
@@ -127,7 +127,7 @@ def test_suppress_with_dependents_rejected():
 
 
 def candidate(features, operations):
-    from cadenza_backend.ledger_store import apply_patch
+    from cadenza_backend.state.ledger_store import apply_patch
     ledger = Ledger.model_validate({"features": features})
     before = ledger.model_dump(mode="json")
     command = DesignCommand.model_validate(dict(message_id="test", base_revision=0,
@@ -217,12 +217,12 @@ def test_real_command_origin_hole_suppression_and_history(tmp_path, monkeypatch)
     import asyncio
     import math
     from build123d import GeomType
-    from cadenza_backend.agents.model_client import ModelClient
-    from cadenza_backend.design import accept_design, build_design
-    from cadenza_backend.design_commands import handle_design_command
-    from cadenza_backend.edit_preview import decide_preview
-    from cadenza_backend.projects import ProjectRepository
-    from cadenza_backend.session import Session, LedgerStore
+    from cadenza_backend.agents.runtime.model_client import ModelClient
+    from cadenza_backend.design.design import accept_design, build_design
+    from cadenza_backend.design.design_commands import handle_design_command
+    from cadenza_backend.design.edit_preview import decide_preview
+    from cadenza_backend.state.projects import ProjectRepository
+    from cadenza_backend.state.session import Session, LedgerStore
     from cadenza_contracts.messages import PreviewDecision
     from cadenza_contracts.project import ProjectDocument
     from cadenza_geometry.service import Build123dGeometryService
@@ -300,9 +300,9 @@ def test_real_command_origin_hole_suppression_and_history(tmp_path, monkeypatch)
 
 def test_failed_and_stale_commands_preserve_accepted_state(monkeypatch):
     import asyncio
-    from cadenza_backend import design_commands
-    from cadenza_backend.geometry_bridge import BuildOutcome
-    from cadenza_backend.session import Session, LedgerStore
+    from cadenza_backend.design import design_commands
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
+    from cadenza_backend.state.session import Session, LedgerStore
     ledger = Ledger.model_validate({"features": [BOX]})
     session = Session(primary_ledger_id=ledger.project_id, stores={ledger.project_id: LedgerStore(ledger=ledger)})
     before = session.snapshot(), list(session.history), len(session.artifacts)
@@ -327,7 +327,7 @@ def test_websocket_command_preview_and_busy_guards(monkeypatch):
     import json
     from fastapi.testclient import TestClient
     from cadenza_backend import app as transport
-    from cadenza_backend.session import Session, LedgerStore, registry
+    from cadenza_backend.state.session import Session, LedgerStore, registry
     ledger = Ledger.model_validate({"features": [BOX]})
     session = Session(primary_ledger_id=ledger.project_id, stores={ledger.project_id: LedgerStore(ledger=ledger)})
     registry.register(session)

@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from cadenza_backend import diagnostics as d
+from cadenza_backend.diagnostics import diagnostics as d
 
 
 @pytest.fixture
@@ -148,8 +148,8 @@ def test_oversized_snapshot_and_serialization_failure_are_explicit(capture):
 
 def test_model_client_uses_ambient_trace_without_extra_attempts(capture, monkeypatch):
     import httpx
-    from cadenza_backend.agents.model_client import ModelClient
-    from cadenza_backend.agents.sketch_editor import CARD
+    from cadenza_backend.agents.runtime.model_client import ModelClient
+    from cadenza_backend.agents.sketch_editor.sketch_editor_card import CARD
     attempts = []
     def respond(request):
         attempts.append(request)
@@ -169,9 +169,9 @@ def test_model_client_uses_ambient_trace_without_extra_attempts(capture, monkeyp
 
 
 def test_real_acceptance_boundary_records_committed_revision_before_delivery(capture):
-    from cadenza_backend.design import accept_design
-    from cadenza_backend.geometry_bridge import BuildOutcome
-    from cadenza_backend.session import Session
+    from cadenza_backend.design.design import accept_design
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
+    from cadenza_backend.state.session import Session
     current = Session()
     async def disconnected(_):
         raise ConnectionError("closed")
@@ -186,9 +186,9 @@ def test_real_acceptance_boundary_records_committed_revision_before_delivery(cap
 
 
 def test_failed_geometry_keeps_candidate_and_context(capture, monkeypatch):
-    from cadenza_backend import geometry_jobs as jobs
+    from cadenza_backend.geometry_gateway import geometry_jobs as jobs
     from cadenza_backend.contracts_bridge import ErrorCode
-    from cadenza_backend.session import Session
+    from cadenza_backend.state.session import Session
     current = Session()
     async def failed(request):
         jobs.GeometryJobRunner._record({"job_id": "fixture"}, d.time.monotonic(), "failed")

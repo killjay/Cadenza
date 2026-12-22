@@ -10,7 +10,7 @@ import logging
 import platform
 from statistics import median
 
-from cadenza_backend.geometry_jobs import GeometryJobRunner, logger
+from cadenza_backend.geometry_gateway.geometry_jobs import GeometryJobRunner, logger
 from cadenza_contracts.ledger import Ledger
 
 

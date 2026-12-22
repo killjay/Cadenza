@@ -19,6 +19,39 @@ def creation() -> dict[str, Any]:
             placement=dict(origin=[0, 0, 0], rotation_deg=[0, 0, 0]))])
 
 
+@pytest.mark.parametrize("length", [1, 500, 501, 570, 1000])
+def test_clarification_question_roundtrip_preserves_full_text(length):
+    from cadenza_contracts.multipart_commands import MultipartPlanResponse, MultipartClarification
+    question = "q" * length
+    response = MultipartPlanResponse(message_id="ask", primary_ledger_id="primary", base_revision=0,
+        plan_id="question", result=MultipartClarification(kind="clarification", question=question))
+    parsed = parse_server_message(response.model_dump(mode="json"))
+    assert isinstance(parsed, MultipartPlanResponse) and isinstance(parsed.result, MultipartClarification)
+    assert parsed.result.question == question
+
+
+@pytest.mark.parametrize("length", [0, 1001])
+def test_clarification_question_bound_is_enforced(length):
+    from cadenza_contracts.multipart_commands import MultipartClarification
+    with pytest.raises(ValidationError):
+        MultipartClarification(kind="clarification", question="q" * length)
+
+
+@pytest.mark.parametrize("field", ["description", "limitations", "reason"])
+def test_other_planning_text_keeps_500_character_limit(field):
+    from cadenza_contracts.multipart_commands import MultipartPlanReady, MultipartUnsupported
+    raw = creation()
+    plan = {key: raw[key] for key in ("target", "sources", "instances")}
+    if field == "reason":
+        MultipartUnsupported(kind="unsupported", reason="r" * 500)
+        with pytest.raises(ValidationError): MultipartUnsupported(kind="unsupported", reason="r" * 501)
+    else:
+        data = dict(kind="ready", plan=plan, description="d" * 500, summary="Review before generating", limitations=["l" * 500])
+        MultipartPlanReady.model_validate(data)
+        data[field] = ["l" * 501] if field == "limitations" else "d" * 501
+        with pytest.raises(ValidationError): MultipartPlanReady.model_validate(data)
+
+
 @pytest.mark.parametrize("changes", [dict(version=True), dict(base_revision=True), dict(plan_id=""), dict(action="generate"), dict(plan={})])
 def test_revision_envelope_is_strict(changes):
     body = creation()

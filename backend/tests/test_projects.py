@@ -5,11 +5,12 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from cadenza_backend import app as transport, geometry_bridge
-from cadenza_backend.design import accept_design
-from cadenza_backend.projects import ProjectRepository, SaveConflict
-from cadenza_backend.session import Session, registry
-from cadenza_contracts.project import ProjectDocument, load_document
+from cadenza_backend import app as transport
+from cadenza_backend.geometry_gateway import geometry_bridge
+from cadenza_backend.design.design import accept_design
+from cadenza_backend.state.projects import ProjectRepository, SaveConflict
+from cadenza_backend.state.session import Session, registry
+from cadenza_contracts.project import ProjectDocument, document_version, load_document
 from cadenza_contracts.ledger import Ledger
 
 
@@ -53,6 +54,32 @@ def test_legacy_migration_and_invalid_documents():
     for changes in ({"document_version": 99}, {"primary_ledger_id": "missing"}):
         with pytest.raises(ValueError):
             load_document({**document(session).model_dump(), **changes})
+
+
+def test_engine_recipe_versions_current_history_and_redo(tmp_path):
+    from .test_multipart_creation import stage_saved_engine
+    from cadenza_backend.state.ledger_store import apply_patch
+    from cadenza_contracts.errors import CadenzaError
+    from cadenza_contracts.patch import PatchOp
+
+    session = Session()
+    legacy = session.snapshot()
+    engine = stage_saved_engine(session).ledgers
+    assert "engine_recipe" not in legacy[session.primary_ledger_id].model_dump()
+    assert document_version([legacy]) == 1
+    for current, history, redo in ((engine, [legacy], []), (legacy, [engine], []), (legacy, [], [engine])):
+        payload = dict(name="Engine", primary_ledger_id=session.primary_ledger_id, ledgers=current,
+                       history=history, redo=redo)
+        assert document_version([current, *history, *redo]) == 15
+        with pytest.raises(ValueError, match="document version 15"):
+            ProjectDocument(document_version=14, **payload)
+        local_repo = ProjectRepository(tmp_path / "engine.sqlite3")
+        doc = ProjectDocument(document_version=15, **payload)
+        pid, version = local_repo.save(doc, None, 0)
+        assert local_repo.load(pid) == (doc, version)
+    with pytest.raises(CadenzaError, match="forbidden path"):
+        apply_patch(engine[session.primary_ledger_id],
+                    [PatchOp(op="replace", path="/engine_recipe/dimensions/stroke", value=30)])
 
 
 def test_redo_multiple_undo_and_branching():

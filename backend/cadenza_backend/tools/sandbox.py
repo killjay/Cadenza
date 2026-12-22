@@ -65,6 +65,8 @@ def bearing_bore(bearing_od: float, fit: str = "press") -> float:
     return bearing_od
 
 class MathSandboxTool(Tool):
+    """Run allowlisted CAD calculations. Used by: draftsman, machinist."""
+
     name = "math_sandbox"
     description = "Calculate geometry using a named operation and numeric arguments. No scripts or expressions. Maximum 1024 points per result. Gear layout computes pitch geometry only, not manufacturability."
 

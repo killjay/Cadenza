@@ -65,7 +65,7 @@ class Metadata(_Model):
 class Placement(_Model):
     """Where the feature's local frame sits in model space (mm, degrees).
 
-    Conventions, per feature kind — the translator (geometry/) implements these
+    Conventions, per feature kind — the translator (geometry_engine/) implements these
     exactly and nothing else may reinterpret them:
 
       box       origin is the CENTRE of the footprint at the BOTTOM face.
@@ -250,7 +250,20 @@ class SketchParameters(_Model):
     draft_angle: float = 0.0
 
 
-class ThreadedHoleParameters(_Model):
+class _ModeledThreadParameters(_Model):
+    modeled_thread: Literal["6x1"] | None = None
+
+    @model_serializer(mode="wrap")
+    def legacy_shape(self, handler):
+        result = handler(self)
+        if self.modeled_thread is None:
+            result.pop("modeled_thread", None)
+        if result.get("thread_length") is None:
+            result.pop("thread_length", None)
+        return result
+
+
+class ThreadedHoleParameters(_ModeledThreadParameters):
     designation: str  # e.g. "M8"
     pitch: float | None = None
     diameter: Positive  # The tap drill size
@@ -261,14 +274,25 @@ class ThreadedHoleParameters(_Model):
     def _depth_rules(self) -> ThreadedHoleParameters:
         if not self.through and self.depth is None:
             raise ValueError("a blind threaded hole (through=false) requires `depth`")
+        if self.modeled_thread and (not self.through or self.diameter != 5.06 or self.pitch not in (None, 1.0)):
+            raise ValueError("The modeled 6x1 thread requires a through hole, 5.06 mm drill and 1 mm pitch")
         return self
 
 
-class FastenerParameters(_Model):
+class FastenerParameters(_ModeledThreadParameters):
     designation: str  # e.g. "M8"
     diameter: Positive
     length: Positive
     head_type: Literal["socket", "hex", "flat", "button"] = "socket"
+    thread_length: Positive | None = None
+
+    @model_validator(mode="after")
+    def modeled_thread_dimensions(self) -> FastenerParameters:
+        if self.modeled_thread and (self.diameter != 6.0 or not 3.0 <= self.length <= 28.0):
+            raise ValueError("The modeled 6x1 fastener requires a 6 mm diameter and a 3 to 28 mm shank")
+        if self.thread_length is not None and (not self.modeled_thread or not 3.0 <= self.thread_length <= self.length):
+            raise ValueError("A modeled thread length must be between 3 mm and the shank length")
+        return self
 
 
 class ShellParameters(_Model):
@@ -644,6 +668,37 @@ class Assembly(_Model):
     joints: list[Joint] = Field(default_factory=list)
 
 
+class EngineDimensions(_Model):
+    piston_diameter: float = Field(strict=True, ge=28, le=65, allow_inf_nan=False)
+    stroke: float = Field(strict=True, ge=12, le=42, allow_inf_nan=False)
+    piston_origin: Literal["user", "default"]
+    stroke_origin: Literal["user", "default"]
+
+
+class EnginePartBinding(_Model):
+    source_id: str = Field(min_length=1, max_length=200)
+    component_id: str = Field(min_length=1, max_length=200)
+    features: dict[str, Annotated[str, Field(pattern=FEATURE_ID_PATTERN)]] = Field(min_length=1, max_length=3)
+
+
+class EngineRecipe(_Model):
+    version: Literal[1] = 1
+    dimensions: EngineDimensions
+    bindings: dict[str, EnginePartBinding] = Field(min_length=6, max_length=6)
+
+    @model_validator(mode="after")
+    def unique_bindings(self) -> EngineRecipe:
+        rows = list(self.bindings.values())
+        if set(self.bindings) != {"source_housing", "source_piston", "source_rod",
+                                 "source_crankshaft", "source_wrist_pin", "source_flywheel"}:
+            raise ValueError("Invalid engine source roles")
+        if len({row.source_id for row in rows}) != len(rows) or len({row.component_id for row in rows}) != len(rows):
+            raise ValueError("Engine bindings require distinct sources and components")
+        if any(len(set(row.features.values())) != len(row.features) for row in rows):
+            raise ValueError("Engine feature bindings must be distinct within a source")
+        return self
+
+
 class Ledger(_Model):
     schema_version: Literal[1] = SCHEMA_VERSION
     project_id: str = Field(default_factory=new_project_id)
@@ -665,6 +720,14 @@ class Ledger(_Model):
     
     # New mode (Assembly)
     assembly: Assembly | None = None
+    engine_recipe: EngineRecipe | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_engine_recipe(self, handler):
+        data = handler(self)
+        if self.engine_recipe is None:
+            data.pop("engine_recipe", None)
+        return data
 
     # Saved annotations, not build dependencies: deletion/suppression may leave
     # these unresolved. Resolution is checked against the rebuilt geometry.

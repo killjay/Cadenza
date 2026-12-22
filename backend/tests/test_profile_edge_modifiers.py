@@ -9,8 +9,8 @@ from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import DesignPrompt
 from cadenza_contracts.edge_modifiers import EdgeCandidatesRequest
 from cadenza_contracts.errors import CadenzaError
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.design_commands import handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.design_commands import handle_design_command
 from cadenza_geometry.edge_references import edge_candidates
 from cadenza_geometry.builder import build_solid
 from . import test_edge_modifiers as edges
@@ -93,8 +93,8 @@ def test_profile_suppress_restore_remove(profiled,modifier):
 @pytest.mark.parametrize("modifier",["fillet","chamfer"])
 def test_profile_edit_rechecks_existing_assembly_contacts(profiled,modifier):
     from pydantic import ValidationError
-    from cadenza_backend.ledger_store import LedgerStore
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.state.ledger_store import LedgerStore
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.design_commands import DesignCommand
     from cadenza_contracts.ledger import Component
     from .test_planar_attachment_commands import fixture,operation,request

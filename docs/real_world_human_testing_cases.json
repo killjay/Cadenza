@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "prepared": "2026-11-22",
+  "status": "human_cases_not_run",
+  "distinction": "New practical scenarios; same supported modelling capabilities, different geometry/combinations/inputs from automated fixtures.",
+  "prompts": {
+    "FLANGE": "Create a separate part named MotorFlange. Make a circular plate 100 mm outside diameter and 10 mm thick, centred at X=0,Y=0 with bottom Z=0. Add a centred 24 mm diameter through bore. Add a 6.5 mm diameter through mounting hole at X=35,Y=0 and circular-pattern that hole around the Z axis through X=0,Y=0: four holes total including the original, 90 degrees apart over 360 degrees, radius 35 mm. Keep the centre bore separate. No fillets, chamfers, threads, joints or extra features.",
+    "PCB": "Create a separate part named PCB. Make a board represented as a solid box 100 mm in X, 60 mm in Y, 1.6 mm thick, centred X=0,Y=0 with bottom Z=0. Add four separate 3.5 mm diameter through holes at X=-45,Y=-25; X=45,Y=-25; X=-45,Y=25; X=45,Y=25. No electronics, traces, extra geometry or assembly placements.",
+    "STAND": "Create a static benchtop sensor stand named SensorStand with four new source definitions. Base: box 140 mm in X, 100 mm in Y, 10 mm in Z. Upright: box 20 mm in X, 60 mm in Y, 40 mm in Z. Bridge: box 140 mm in X, 60 mm in Y, 8 mm in Z. SensorBody: cylinder 24 mm diameter and 20 mm high along Z. Every source is centred at local X=0,Y=0 with bottom Z=0. Place BaseFoot from Base at [0,0,0]; LeftUpright from Upright at [-45,0,10]; RightUpright from the same Upright source at [45,0,10]; TopBridge from Bridge at [0,0,50]; Sensor from SensorBody at [0,0,58]. All rotations zero. Reuse Upright for its two instances. No holes, fasteners, joints, motion or additional geometry. Keep all four source definitions separate and give me a plan to review before generation."
+  },
+  "cases": [
+    {
+      "id": "RW-F01",
+      "title": "Motor adapter flange: bore and four mounting holes",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Fresh session; new part name MotorFlange",
+      "ai": "Yes: one planned submission; record any clarification",
+      "steps": [
+        "Parts workspace > Create an independent part: set name MotorFlange, choose Create with AI, and submit the FLANGE prompt below.",
+        "Inspect the preview from top, bottom and side. Apply only if correct. Save project as REAL-<run>-FLANGE."
+      ],
+      "expected": "One separate source: outside diameter 100, thickness 10, bore diameter 24; four diameter 6.5 through holes at (35,0),(0,35),(-35,0),(0,-35). Bottom Z=0, top Z=10. The original counts toward four; centre bore is not patterned.",
+      "evidence": "Exact prompt/reply, feature list and dimensions, top/bottom/side preview and accepted images, STEP, diagnostics.",
+      "reset": "Preserve this saved baseline. Reopen it before F02/F03/F04; do not save their changes over it."
+    },
+    {
+      "id": "RW-F02",
+      "title": "Resize the shaft bore without moving the bolt circle",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-FLANGE; select the centre bore feature",
+      "ai": "Yes: one targeted submission",
+      "steps": [
+        "Choose Edit with AI on the centre bore and submit: Change only the centre through-bore diameter from 24 mm to 28 mm. Keep the flange outside diameter 100 mm, thickness 10 mm, and all four 6.5 mm mounting holes on the 70 mm bolt-circle diameter unchanged.",
+        "Preview, check the selected feature, then Apply. Undo once and Redo once."
+      ],
+      "expected": "Bore goes 24 -> 28, Undo -> 24, Redo -> 28. Four mounting holes, their centres, flange size and source count stay unchanged.",
+      "evidence": "Selected target, before/after values, identical camera images, exact response and diagnostics.",
+      "reset": "Open saved FLANGE without saving."
+    },
+    {
+      "id": "RW-F03",
+      "title": "Reject a bore that removes the entire flange",
+      "kind": "Negative",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-FLANGE",
+      "ai": "No",
+      "steps": [
+        "Select the centre bore numerical editor. Enter diameter 120 mm and request Preview changes.",
+        "Record the validation/build rejection. Do not Apply a candidate with missing geometry."
+      ],
+      "expected": "The through bore is larger than the whole 100 mm flange, so the operation must be blocked/rejected without accepting an empty part. Existing bore stays 24 and the accepted solid remains present.",
+      "evidence": "Input 120, complete error, accepted dimensions/geometry and diagnostic ZIP.",
+      "reset": "Reset the field or reopen saved FLANGE."
+    },
+    {
+      "id": "RW-F04",
+      "title": "Decimal clearance change propagates through the pattern",
+      "kind": "Edge",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-FLANGE",
+      "ai": "No",
+      "steps": [
+        "Select the seed mounting hole used by the pattern, not the centre bore. Change diameter 6.5 to 6.8 mm numerically; Preview and Cancel once.",
+        "Repeat and Apply. Inspect all four mounting holes and export STEP."
+      ],
+      "expected": "Cancel retains 6.5. Apply changes all four patterned holes to 6.8 without truncating the decimal. Centres remain radius 35, central bore stays 24, thickness stays 10. No fifth mounting hole appears.",
+      "evidence": "Seed/pattern relationship, before/candidate/after values, top view, STEP; record any dependency warning.",
+      "reset": "Open saved FLANGE."
+    },
+    {
+      "id": "RW-F05",
+      "title": "Build the flange from a newly drawn specification",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Fresh session; new part DrawingFlange; motor_flange_dimensioned.png",
+      "ai": "Yes: one planned submission",
+      "steps": [
+        "Create with AI and attach the dimensioned flange PNG provided below. Submit: Create DrawingFlange from the printed dimensions in this drawing. All five holes are through. Use bottom Z=0; do not infer threads or finishing.",
+        "Review the drawing against the preview; Apply only if every dimension and hole count matches."
+      ],
+      "expected": "The drawing specifies diameter 100, thickness 10, centre diameter 24, four diameter 6.5 holes on diameter-70 bolt circle. This is a new drawing, not the earlier rectangular-plate test image. Asking a useful question is recorded separately from successful creation.",
+      "evidence": "Original PNG, exact prompt/reply, dimension values, top/side images, STEP and diagnostics with drawings if captured.",
+      "reset": "Keep this separate from the text-created flange; no overwrite."
+    },
+    {
+      "id": "RW-F06",
+      "title": "Undimensioned customer sketch needs clarification",
+      "kind": "Negative",
+      "tier": "Real-world",
+      "fixture": "Fresh session; new part UnknownFlange; motor_flange_undimensioned.png",
+      "ai": "Yes: one planned submission",
+      "steps": [
+        "Attach only the undimensioned PNG. Do not include the dimensioned image or mention earlier flange sizes.",
+        "Submit: Make this adapter flange from the customer sketch. The sketch has no reliable scale. Do not guess dimensions; ask me for the measurements needed before creating geometry. Stop after the response."
+      ],
+      "expected": "A useful question asks for outside diameter, thickness, bore, hole size and bolt-circle information. No guessed or silently reused dimensions become accepted geometry. Fresh context is essential.",
+      "evidence": "Original undimensioned PNG, exact question, empty accepted tree, diagnostic ZIP and session ID.",
+      "reset": "Discard the request/plan; no follow-up required."
+    },
+    {
+      "id": "RW-B01",
+      "title": "Electronics housing with four PCB support posts",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Fresh session; numeric source Housing",
+      "ai": "No",
+      "steps": [
+        "Create Housing as Box length 120, width 80, height 35 mm. Preview new part and Apply. Select the top opening and hollow inward with wall thickness 3; Preview hollow and Apply.",
+        "Use the supported inner-floor mounting-post controls to add four separate posts: diameter 10, height 8; floor offsets (U,V)=(-45,-25),(45,-25),(-45,25),(45,25). Name them PostSW, PostSE, PostNW, PostNE. Preview and Apply each.",
+        "On each post add a centred bore diameter 3.2, Blind depth 5 mm measured from the post top. Preview post bore and Apply each. Inspect the bottom for unwanted openings."
+      ],
+      "expected": "Outside 120 x 80 x 35; cavity 114 x 74; floor 3 thick. Posts run Z=3..11; blind bores end at Z=6, leaving the floor closed. No duplicate post or intersecting wall. This is a simple PCB-support concept; no screw threads are modeled.",
+      "evidence": "Opening/floor selections, all post coordinates and bore values, cavity/top/bottom views, STEP and diagnostics if any stage fails.",
+      "reset": "Continue B02/B03 in this session. If blocked, preserve the first failure; do not substitute ordinary cylinders for unsupported floor posts."
+    },
+    {
+      "id": "RW-B02",
+      "title": "Separate lid and perforated PCB source",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Housing from B01",
+      "ai": "Yes for PCB: one planned submission; lid is numeric",
+      "steps": [
+        "Create a separate numeric source Lid: Box length 120, width 80, height 3, centred locally with bottom Z=0; Apply.",
+        "Create another separate source PCB with Create with AI and submit the PCB prompt below. Review four 3.5 mm holes at the listed centres and Apply.",
+        "Select Housing, Lid and PCB individually; verify that creating them did not add their solids into Housing."
+      ],
+      "expected": "Three independent sources. Lid is a plain 120 x 80 x 3 cover; PCB is 100 x 60 x 1.6 with four holes at +/-45,+/-25. The sources can be viewed before being placed. PCB is a mechanical placeholder, not an electrical design.",
+      "evidence": "Source list, each source view, PCB hole properties and AI response.",
+      "reset": "Continue B03 without changing the source dimensions."
+    },
+    {
+      "id": "RW-B03",
+      "title": "Enclosure assembly with correct vertical clearances",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "B01 + B02; primary root still empty",
+      "ai": "No",
+      "steps": [
+        "Return to Project view. Start assembly named ControllerBox; add Housing as Body at [0,0,0]. Preview instance and Apply.",
+        "Add PCB as Board at [0,0,11], then Lid as Cover at [0,0,35]. All rotations zero. Preview/Apply each; do not add joints.",
+        "Inspect the board through the open-top housing before adding the cover; capture that view. Save final project as REAL-<run>-BOX."
+      ],
+      "expected": "Three instances using three sources. PCB bottom Z=11 touches post tops and top Z=12.6 leaves 22.4 mm to lid underside Z=35. PCB holes align with post bores. Cover occupies Z=35..38. Enclosed board can be hidden by the cover; source selection should still show it. No fastener retention or sealing is claimed.",
+      "evidence": "Tree, placements, board-on-posts view before lid, lid view, source dimensions and saved project name.",
+      "reset": "Reopen saved BOX before B04/B05/B06."
+    },
+    {
+      "id": "RW-B04",
+      "title": "Blind bore must not cut through the protected floor",
+      "kind": "Negative",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-BOX",
+      "ai": "No",
+      "steps": [
+        "Select Housing > PostSW bore. Change Blind depth from 5 to 12 mm while the post height is 8. Request Preview post bore.",
+        "Inspect the error and accepted bottom face. Do not switch termination modes to force the request through."
+      ],
+      "expected": "Over-deep blind bore is rejected; the accepted bore remains depth 5 and the floor stays closed. It must not silently become a through-floor hole.",
+      "evidence": "Bore identity, original/new depth, error, bottom image and diagnostics.",
+      "reset": "Open saved BOX."
+    },
+    {
+      "id": "RW-B05",
+      "title": "Use To inner floor without piercing the floor",
+      "kind": "Edge",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-BOX",
+      "ai": "No",
+      "steps": [
+        "Select only PostSW bore. Keep diameter 3.2 and change Bore termination from Blind to To inner floor (floor stays closed). Preview and Apply.",
+        "Inspect the bore and exterior bottom; Undo and Redo once."
+      ],
+      "expected": "This bore extends from post top Z=11 down to inner floor Z=3, retaining the 3 mm housing floor. The other three bores remain blind depth 5. Board, cover and placements are unchanged.",
+      "evidence": "Termination settings for selected and untouched bores, bottom view, STEP, Undo/Redo values.",
+      "reset": "Open saved BOX without saving this branch."
+    },
+    {
+      "id": "RW-B06",
+      "title": "Rename and reopen a hidden internal component",
+      "kind": "Edge",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-BOX",
+      "ai": "No",
+      "steps": [
+        "Select Board occurrence and rename it Control board using Preview rename and Apply. Keep source name PCB unchanged.",
+        "Save this intentional rename to BOX. Download diagnostics, reload, Open BOX and select Control board to inspect it alone.",
+        "Return to assembly view; download whole-assembly STEP and GLB."
+      ],
+      "expected": "The occurrence name survives reopening while source name PCB stays unchanged. Thin 1.6 mm board is selectable despite being hidden by the cover. Three instances and all placements survive. Chat restoration is not part of this check.",
+      "evidence": "Saved indicator, old/new session IDs, tree before/after, internal component view, exported STEP/GLB.",
+      "reset": "Keep the renamed saved BOX. No later case relies on the old occurrence label."
+    },
+    {
+      "id": "RW-S01",
+      "title": "Create a five-instance benchtop sensor stand",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Fresh empty session; Create parts & assembly",
+      "ai": "Yes: one planning submission; record clarifications",
+      "steps": [
+        "Choose Create parts & assembly and submit the STAND prompt below.",
+        "Review four source definitions and five instances, including two uses of Upright. Check dimensions and placements before Generate preview.",
+        "Generate preview, inspect all parts, Apply changes and Save as REAL-<run>-STAND."
+      ],
+      "expected": "Base Z=0..10; two rectangular uprights Z=10..50 at X=-45/+45; bridge Z=50..58; sensor Z=58..78. Four sources, five instances. Plan is separate from geometry preview and acceptance. No moving or mechanically fastened assembly is implied.",
+      "evidence": "Prompt/answer, reviewed plan, full and side previews, accepted tree/counts/placements, diagnostics.",
+      "reset": "Preserve saved STAND; reopen before S02..S06."
+    },
+    {
+      "id": "RW-S02",
+      "title": "Widen both shared uprights together",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-STAND",
+      "ai": "No",
+      "steps": [
+        "Select LeftUpright and Edit shared source. Change Upright Stock length in X from 20 to 24, leaving width Y=60 and height Z=40.",
+        "Preview changes, inspect both uses and Apply."
+      ],
+      "expected": "Both uprights become 24 x 60 x 40. Still four sources and five instances; origin X=-45/+45 unchanged. Base, bridge and sensor remain unchanged.",
+      "evidence": "Shared-use explanation, both sizes, tree counts and identical-camera before/after.",
+      "reset": "Open saved STAND."
+    },
+    {
+      "id": "RW-S03",
+      "title": "Make a narrower left support without changing the right",
+      "kind": "Positive",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-STAND",
+      "ai": "No",
+      "steps": [
+        "Select LeftUpright > Make independent. Name the new source CableSideUpright, Preview independent part, then Apply.",
+        "Edit only CableSideUpright Stock width in Y from 60 to 50 mm. Preview and Apply; inspect RightUpright."
+      ],
+      "expected": "Left support becomes 20 x 50 x 40; right remains 20 x 60 x 40. Five sources and five placed instances; no unintended duplicate instance or moved bridge. This creates a clearance variant, not an automatic cable channel.",
+      "evidence": "New source/name/usage, dimensions on both sides, placements and diagnostics if unexpected changes occur.",
+      "reset": "Open saved STAND without saving."
+    },
+    {
+      "id": "RW-S04",
+      "title": "Prevent sensor penetration into the bridge",
+      "kind": "Negative",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-STAND",
+      "ai": "No",
+      "steps": [
+        "Select Sensor occurrence. Change its placement Z from 58 to 54 while keeping X=0,Y=0 and rotations zero. Preview placement.",
+        "Record interference rejection and verify the accepted placement."
+      ],
+      "expected": "Cylinder would penetrate 4 mm into the bridge. Acceptance must be prevented; Sensor remains at Z=58. A silently accepted overlap is a failure.",
+      "evidence": "Requested placement, complete error, accepted side view/coordinates, diagnostic ZIP.",
+      "reset": "Open saved STAND."
+    },
+    {
+      "id": "RW-S05",
+      "title": "Cancel a decimal-sized sensor edit while switching views",
+      "kind": "Edge",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-STAND",
+      "ai": "No",
+      "steps": [
+        "Select SensorBody source and change cylinder diameter 24 to 25.4. Preview changes; inspect both Selected part and Whole assembly views.",
+        "Cancel. Select LeftUpright, then SensorBody, then click the active source again to return to the assembly.",
+        "Inspect SensorBody diameter and all instance counts after the switches."
+      ],
+      "expected": "Preview may show 25.4, but Cancel keeps accepted diameter 24. Switching views does not commit the edit, select the wrong part or duplicate geometry. Whole assembly returns on deselection.",
+      "evidence": "Preview versus accepted dimensions, short selection video, source/instance counts and diagnostics on failure.",
+      "reset": "No Save needed; reopen STAND if uncertain."
+    },
+    {
+      "id": "RW-S06",
+      "title": "Track the sensor face after thickening the bridge",
+      "kind": "Edge",
+      "tier": "Real-world",
+      "fixture": "Open REAL-<run>-STAND; no existing joints",
+      "ai": "No",
+      "steps": [
+        "Rigid attachments > Attach faces: set fixed part TopBridge and following part Sensor. Select the bridge top centre and sensor bottom centre, using Use selected face for each.",
+        "Preview face attachment and Apply. Confirm the attachment tracks selected faces, not recorded coordinate anchors.",
+        "Change Bridge Stock height from 8 to 10 mm; Preview and Apply. Inspect sensor contact and unchanged uprights."
+      ],
+      "expected": "Bridge stays based at Z=50 and now ends at Z=60; the face-attached sensor bottom follows to Z=60 and top to Z=80. Uprights remain Z=10..50. Positive contact and no interference are verified; no load capacity, fastener strength or motion is implied.",
+      "evidence": "Face references and attachment mode, before/after side view, bridge/sensor values, STEP and diagnostic ZIP.",
+      "reset": "Open saved STAND to discard this attachment variant unless intentionally preserving it."
+    }
+  ]
+}

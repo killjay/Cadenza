@@ -3,12 +3,14 @@ import asyncio
 from fastapi.testclient import TestClient
 import pytest
 
-from cadenza_backend import app as transport, graph, surface_references as surfaces
-from cadenza_backend.agents.model_client import ModelClient
+from cadenza_backend import app as transport
+from cadenza_backend.orchestration import graph
+from cadenza_backend.design import surface_references as surfaces
+from cadenza_backend.agents.runtime.model_client import ModelClient
 from cadenza_backend.contracts_bridge import ErrorCode
-from cadenza_backend.geometry_jobs import GeometryJobError
-from cadenza_backend.orchestrator import handle_prompt
-from cadenza_backend.session import LedgerStore, Session, registry
+from cadenza_backend.geometry_gateway.geometry_jobs import GeometryJobError
+from cadenza_backend.orchestration.orchestrator import handle_prompt
+from cadenza_backend.state.session import LedgerStore, Session, registry
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import Target
 from cadenza_contracts.surface_reference import SavedSurfaceTarget, SurfaceReference

@@ -84,7 +84,9 @@ export function WorkspacePanels() {
   useEffect(() => {
     setInspection(state.selectedSourceId ? { ledgerId: state.selectedSourceId } : null);
     setAssembly(false);
-    if (state.selectedSourceId) show("properties");
+    // Selecting/applying a source updates the chat target without navigating
+    // away from an ongoing conversation. Explicit inspection still opens Properties.
+    if (state.selectedSourceId && !(state.unifiedChat && tab === "assistant")) show("properties");
   }, [state.selectedSourceId, state.selectedSourcePath?.join("/"), state.sessionId]);
   const selection = state.selections.length === 1 ? state.selections[0] : undefined;
   useEffect(() => {

@@ -1,3 +1,4 @@
+import type { ClientFrame, ConversationState } from "./types";
 /**
  * App state. One zustand store, actions that own their own async, and a
  * conversation array the panes render straight through.
@@ -31,8 +32,11 @@ import type { EdgeCandidate, EdgeReference } from "./types";
 import type { MultipartPlan } from "./types";
 import { emptyMultipart } from "./multipart";
 import type { MultipartState } from "./multipart";
+import type { PlacementFit } from "./types";
 
 export interface ConvItem {
+  requestId?: string;
+  clarification?: ConversationState;
   id: string;
   kind: "user" | "assistant" | "status" | "error";
   text: string;
@@ -91,12 +95,12 @@ let workerQueue: Promise<void> = Promise.resolve();
 
 interface State {
   multipart: MultipartState;
-  openMultipart: () => void;
+  openMultipart: (brief?: string, mountingHandoff?: string) => void;
   discoverMultipart: () => void;
   setMultipartBrief: (brief: string) => void;
   promptMultipart: (text: string) => boolean;
   reviseMultipart: (plan: MultipartPlan) => void;
-  decideMultipart: (action: "generate" | "discard") => void;
+  decideMultipart: (action: "generate" | "discard", fit?: PlacementFit) => void;
   cancelMultipart: () => void;
   postBoreAvailable: boolean;
   postBoreDiscovery: string | null;
@@ -157,6 +161,8 @@ interface State {
   gearCapabilities: GearCapabilitiesResponse | null;
   gearDiscovery: string | null;
   partRequest: string | null;
+  partPromptContext: { requestId: string; sessionId: string | null; revision: number; name: string;
+    version: number; prompt: string; question: string | null; turns: number } | null;
   newPartName: string | null;
   selectedSourceId: string | null;
   selectedSourcePath: string[] | null;
@@ -178,6 +184,7 @@ interface State {
   patternCapabilities: PatternCapabilitiesResponse | null;
   patternDiscovery: string | null;
   featurePromptAvailable: boolean;
+  sourceChatAvailable: boolean;
   sourceFaceAvailable: boolean;
   explicitSourceScope: boolean;
   featurePromptBlocked: boolean;
@@ -236,6 +243,15 @@ interface State {
   /** Rises while a turn is in flight. */
   busy: boolean;
   phase: string | null;
+  chatSimplifiedThreads: boolean;
+  unifiedChat: boolean;
+  chatChoiceId: string | null;
+  answerClarification: (requestId: string, choiceId: string | null, text: string) => boolean;
+  setChatSimplifiedThreads: (value: boolean) => void;
+  chatContext: { enabled: boolean; topicId: string; started: boolean; scope: string | null; targetKey?: string; requestId: string | null; response: ConversationState | null; prompt: string; originalPrompt?: string };
+  prepareConversation: (frame: ClientFrame) => ClientFrame;
+  newChatTopic: () => void;
+  usePartHandoff: () => void;
   conversation: ConvItem[];
   selections: FaceSelection[];
   surfaceChecks: Record<string, SurfaceCheck>;
@@ -276,6 +292,37 @@ interface State {
 }
 
 
+export function conversationTarget(state: State): string {
+  return JSON.stringify([state.selectedSourceId, state.selectedSourcePath, state.featurePromptTarget,
+    state.assemblyPromptTarget, state.newPartName, state.activeLedgerIds, state.selections]);
+}
+
+export function canHandOffMounting(state: State): boolean {
+  const source = state.ledgers[state.selectedSourceId ?? ""];
+  const root = state.ledgers[state.primaryLedgerId ?? ""];
+  if (!source || !root || root.features.length || !source.features.some(f =>
+    f.kind === "circular_pattern" && !f.suppressed && source.features.some(seed =>
+      seed.id === f.parameters.target_feature && seed.kind === "hole" && !seed.suppressed && seed.parameters.through))) return false;
+  if (!root.assembly) return true;
+  const uses = assemblyRows(state.ledgers, root.project_id).filter(row => row.source?.project_id === source.project_id);
+  return uses.length === 1 && !uses[0].path.includes("/");
+}
+
+export function composerSourceTarget(state: State): FeaturePromptTarget | null {
+  if (state.featurePromptTarget) return state.featurePromptTarget;
+  if (!state.sourceChatAvailable || !state.unifiedChat || !state.selectedSourceId || state.newPartName || state.assemblyPromptTarget) return null;
+  return { ledgerId: state.selectedSourceId, sessionId: state.sessionId, revision: state.sessionRevision,
+    componentPath: state.selectedSourcePath, sharedConfirmed: false, sourceChat: true };
+}
+
+export function unifiedPartVersion(state: State): 1 | 2 | 3 | null {
+  const version = state.partCapabilities?.version;
+  if (!version || !state.capabilities) return null;
+  if (version >= 2 && (!state.gearCapabilities || !state.capabilities.revolve)) return null;
+  if (version === 3 && !state.patternCapabilities) return null;
+  return version;
+}
+
 function validFeatureTarget(state: State, target: FeaturePromptTarget): boolean {
   const ledger = state.ledgers[target.ledgerId];
   return target.sessionId === state.sessionId && target.revision === state.sessionRevision && !!ledger && !ledger.assembly
@@ -309,14 +356,14 @@ function multipartBlocksPrompt(state: State): boolean {
 
 export const useStore = create<State>((set, get) => ({
   multipart: emptyMultipart(),
-  openMultipart() {
+  openMultipart(brief = "", mountingHandoff) {
     const s = get();
     if (s.multipart.active) { window.dispatchEvent(new Event("cadenza:multipart")); return; }
     if (s.busy || s.preview || s.draft || s.draftStarting || s.sourceLoading || s.faceAttachment || s.model?.source === "local"
-      || s.connection !== "open" || !s.primaryLedgerId || !requestNumericDraftDiscard(window)) return;
+      || s.connection !== "open" || !s.primaryLedgerId || !requestNumericDraftDiscard(window, !!brief)) return;
     const mode = s.ledgers[s.primaryLedgerId]?.assembly ? "add_group" : "initialize";
-    set({ multipart: { ...emptyMultipart(), active: true, mode }, featurePromptTarget: null, featurePromptBlocked: false,
-      assemblyPromptTarget: null, assemblyPromptBlocked: false, newPartName: null, selections: [], promptOpen: false });
+    set({ multipart: { ...emptyMultipart(), active: true, mode, brief, mountingHandoff }, featurePromptTarget: null, featurePromptBlocked: false,
+      assemblyPromptTarget: null, assemblyPromptBlocked: false, newPartName: null, partPromptContext: null, selections: [], promptOpen: false });
     get().discoverMultipart();
     window.dispatchEvent(new Event("cadenza:multipart"));
   },
@@ -332,7 +379,8 @@ export const useStore = create<State>((set, get) => ({
   setMultipartBrief(brief) { set({ multipart: { ...get().multipart, brief } }); },
   promptMultipart(text) {
     const s = get(), m = s.multipart, prompt = text.trim();
-    const question = m.response?.result.kind === "clarification" && m.phase !== "stale" ? m.response : null;
+    const question = m.phase !== "stale" && (m.response?.result.kind === "clarification"
+      || (m.response?.result.kind === "ready" && m.response.result.can_refine)) ? m.response : null;
     if (!m.active || m.request || m.phase === "stale" || s.busy || s.preview || s.draft || s.draftStarting || s.sourceLoading
       || s.attaching || s.connection !== "open" || !s.primaryLedgerId || !prompt || prompt.length > s.limits.max_prompt_chars
       || (m.response && !question) || (!question && !m.capabilities?.available)
@@ -342,7 +390,8 @@ export const useStore = create<State>((set, get) => ({
       busy: true, phase: "Planning parts and assembly" });
     if (!socket.sendWhenOpen({ type: "design.multipart.prompt", message_id: id, primary_ledger_id: s.primaryLedgerId,
       base_revision: s.sessionRevision, mode: m.mode, prompt,
-      ...(question ? { reply_to: question.plan_id } : { images: s.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) }) })) {
+      ...(question ? { reply_to: question.plan_id } : m.mountingHandoff ? { mounting_handoff: m.mountingHandoff }
+        : { images: s.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) }) })) {
       set({ multipart: { ...m, error: "Connection unavailable. Your request was not sent." }, busy: false, phase: null }); return false;
     }
     get().say({ kind: "user", text: prompt, images: question ? undefined : s.attachments.map(a => a.previewUrl) });
@@ -358,7 +407,7 @@ export const useStore = create<State>((set, get) => ({
       base_revision: response.base_revision, plan_id: response.plan_id, plan }))
       set({ multipart: { ...m, error: "Connection unavailable. Your changes were not sent." }, busy: false, phase: null });
   },
-  decideMultipart(action) {
+  decideMultipart(action, fit) {
     const s = get(), m = s.multipart, response = m.response;
     if (m.request || s.busy || s.preview || s.connection !== "open") return;
     if (!response) {
@@ -371,7 +420,7 @@ export const useStore = create<State>((set, get) => ({
     set({ multipart: { ...m, request: { id, kind: action }, phase: action === "generate" ? "generating" : m.phase, error: null },
       busy: true, phase: action === "generate" ? "Generating multipart preview" : "Discarding multipart plan" });
     if (!socket.sendWhenOpen({ type: "design.multipart.plan.decision", message_id: id, primary_ledger_id: response.primary_ledger_id,
-      base_revision: response.base_revision, plan_id: response.plan_id, action }))
+      base_revision: response.base_revision, plan_id: response.plan_id, action, ...(fit && action === "generate" ? { fit } : {}) }))
       set({ multipart: { ...m, error: "Connection unavailable. Your decision was not sent." }, busy: false, phase: null });
   },
   cancelMultipart() {
@@ -422,10 +471,12 @@ export const useStore = create<State>((set, get) => ({
     set(s => ({ featurePromptTarget: null, featurePromptBlocked: s.featurePromptBlocked || !!s.featurePromptTarget }));
   },
   confirmSharedSource(confirmed) {
-    const state = get(), target = state.featurePromptTarget;
+    const state = get(), target = composerSourceTarget(state);
     if (!target || !validFeatureTarget(state, target) || !state.explicitSourceScope || state.busy || state.preview
       || state.draft || state.draftStarting || state.sourceLoading || state.connection !== "open") return;
-    set({ featurePromptTarget: { ...target, sharedConfirmed: confirmed } });
+    if (target.sharedConfirmed === confirmed) return;
+    set({ featurePromptTarget: { ...target, sharedConfirmed: confirmed },
+      chatContext: { ...state.chatContext, response: null }, chatSimplifiedThreads: false });
   },
   assemblyPromptCapabilities: null, assemblyPromptDiscovery: null, assemblyPromptTarget: null,
   assemblyPromptBlocked: false, assemblyPromptRequest: null,
@@ -450,7 +501,7 @@ export const useStore = create<State>((set, get) => ({
       || !validAssemblyPrompt(state.ledgers, state.primaryLedgerId, context)) return;
     if (!requestNumericDraftDiscard(window)) return;
     set({ assemblyPromptTarget: context, assemblyPromptBlocked: false, featurePromptTarget: null, featurePromptBlocked: false,
-      newPartName: null, selections: [], promptOpen: false });
+      newPartName: null, partPromptContext: null, selections: [], promptOpen: false });
     window.dispatchEvent(new CustomEvent("cadenza:revise", { detail: "" }));
   },
   submitAssemblyPrompt(text) {
@@ -478,12 +529,12 @@ export const useStore = create<State>((set, get) => ({
   assemblyCapabilities: null, assemblyDiscovery: null, assemblyRequest: null, assemblySelection: null,
   assemblyOwnerId: null, assemblyOwnerPath: [], assemblyVersion: 4, faceAttachment: null,
   independenceDraft: null, independenceApply: null, independentResult: null,
-  primaryLedgerId: null, partCapabilities: null, partDiscovery: null, partVersion: 3, partRequest: null, newPartName: null,
+  primaryLedgerId: null, partCapabilities: null, partDiscovery: null, partVersion: 3, partRequest: null, newPartName: null, partPromptContext: null,
   selectedSourceId: null, selectedSourcePath: null, sourceRequest: null, sourceView: null, sourceLoading: false, sourceError: null,
   sourceContextWarning: null, showContext: true, toggleContext: () => set(s => ({ showContext: !s.showContext })),
   capabilities: null, capabilityRequest: null, capabilityVersion: 3,
   patternCapabilities: null, patternDiscovery: null, gearCapabilities: null, gearDiscovery: null,
-  sourceFaceAvailable: false, interference: null,
+  sourceFaceAvailable: false, sourceChatAvailable: false, interference: null,
   featurePromptAvailable: false, featurePromptDiscovery: null, featurePromptRequest: null, featurePromptTarget: null,
   draft: null, draftProposal: null, draftEntityId: null, draftFocus: null, draftRequest: null, draftStarting: false, draftError: null,
   kernel: { state: "cold" },
@@ -509,6 +560,73 @@ export const useStore = create<State>((set, get) => ({
   reviseInput: null,
   busy: false,
   phase: null,
+  chatSimplifiedThreads: false,
+  unifiedChat: false,
+  chatChoiceId: null,
+  answerClarification(requestId, choiceId, text) {
+    const s = get(), q = s.chatContext.response;
+    if (!q?.question || q.reply_to !== requestId || q.revision !== s.sessionRevision || s.busy
+      || s.connection !== "open" || s.preview || s.draft || s.draftStarting || s.sourceLoading || s.multipart.active) return false;
+    if (s.chatContext.targetKey && s.chatContext.targetKey !== conversationTarget(s)) return false;
+    const choice = q.choices?.find(c => c.id === choiceId);
+    const answer = choiceId ? choice?.answer : text.trim();
+    if (!answer || answer.length > s.limits.max_prompt_chars) return false;
+    if (choiceId === "bolt_nut" && canHandOffMounting(s)) {
+      const original = s.chatContext.originalPrompt ?? s.chatContext.prompt;
+      const sourceName = s.ledgers[s.selectedSourceId!].metadata.name;
+      const brief = q.mounting_handoff ? original
+        : `${original}\n\nSelected source: ${JSON.stringify(sourceName)}. Confirmed mounting arrangement: ${answer} Keep the flange holes as clearance holes, and use separate through-bolts and nuts.`;
+      if (brief.length > s.limits.max_prompt_chars) return false;
+      s.openMultipart(brief, q.mounting_handoff ?? undefined);
+      if (!get().multipart.active) return false;
+      set({ chatSimplifiedThreads: false, chatContext: { ...s.chatContext, topicId: `topic_${nextId()}`,
+        started: false, scope: null, targetKey: undefined, requestId: null, response: null, prompt: "", originalPrompt: undefined } });
+      return true;
+    }
+    set({ chatChoiceId: choiceId });
+    get().submitComposer(answer);
+    set({ chatChoiceId: null });
+    if (!get().busy && get().connection === "open") set({ chatContext: s.chatContext, chatSimplifiedThreads: s.chatSimplifiedThreads });
+    return get().busy;
+  },
+  setChatSimplifiedThreads(value) {
+    if (!get().busy && get().chatContext.response?.simplification_available) set({ chatSimplifiedThreads: value });
+  },
+  chatContext: { enabled: false, topicId: "", started: false, scope: null, requestId: null, response: null, prompt: "" },
+  prepareConversation(frame) {
+    if (!["user.prompt", "design.prompt", "design.assembly.prompt", "design.part.prompt"].includes(frame.type) || !("prompt" in frame)) return frame;
+    const c = get().chatContext;
+    if (!c.enabled) return frame;
+    const creationVersion = unifiedPartVersion(get());
+    if (get().unifiedChat && (frame.type === "user.prompt" || (frame.type === "design.prompt" && frame.source_chat)) && creationVersion === null) throw new Error("Part capabilities are not ready.");
+    const { prompt: _prompt, images: _images, message_id: _id, base_revision: _revision, ...target } = frame as Extract<ClientFrame, { type: "user.prompt" | "design.prompt" | "design.assembly.prompt" | "design.part.prompt" }>;
+    const scope = JSON.stringify(target);
+    const reply = c.response?.reply_to ?? null; // Keep stale ownership so the server rejects it instead of treating an answer as a new instruction.
+    const control = { topic_id: c.topicId, new_topic: !c.started, reply_to: reply,
+      ...(get().unifiedChat ? { version: 2 as const, choice_id: get().chatChoiceId,
+        ...(creationVersion === null ? {} : { part_creation_version: creationVersion }) } : {}),
+      simplified_threads: !!reply && c.scope === scope && c.response?.revision === get().sessionRevision && !!c.response?.simplification_available && get().chatSimplifiedThreads };
+    set({ chatSimplifiedThreads: false, chatContext: { ...c, started: true, scope, targetKey: conversationTarget(get()), requestId: frame.message_id,
+      response: null, prompt: frame.prompt, originalPrompt: reply && c.scope === scope ? c.originalPrompt ?? c.prompt : frame.prompt } });
+    return { ...frame, conversation: control } as ClientFrame;
+  },
+  newChatTopic() {
+    const s = get();
+    if (s.busy || s.preview || s.draft || s.draftStarting || s.multipart.active || s.sourceLoading || s.connection !== "open") return;
+    set({ chatSimplifiedThreads: false, chatContext: { enabled: s.chatContext.enabled, topicId: `topic_${nextId()}`, started: false, scope: null, requestId: null, response: null, prompt: "" }, partPromptContext: null });
+    get().say({ kind: "status", text: "New conversation topic. Your design and visible chat history are unchanged." });
+  },
+  usePartHandoff() {
+    const s = get(), name = s.chatContext.response?.handoff_name;
+    if (!name || !s.partCapabilities || s.busy || s.preview || s.draft || s.draftStarting || s.multipart.active) return;
+    const prompt = s.chatContext.prompt;
+    get().startPartPrompt(name);
+    if (get().newPartName === name) {
+      const c = get().chatContext;
+      set({ chatSimplifiedThreads: false, chatContext: { ...c, requestId: null, response: c.response ? { ...c.response, reply_to: null, question: null, handoff_name: null, simplification_available: false } : null } });
+      window.dispatchEvent(new CustomEvent("cadenza:revise", { detail: prompt }));
+    }
+  },
   conversation: [],
   selections: [],
   surfaceChecks: {},
@@ -681,7 +799,7 @@ export const useStore = create<State>((set, get) => ({
     const id = `asm_${nextId()}`;
     set({ assemblyPromptTarget: null, assemblyPromptBlocked: false });
     set({ interference: null, assemblyRequest: id, busy: true, phase: "Building assembly preview", featurePromptTarget: null,
-      newPartName: null, previewInput: null, reviseInput: null });
+      newPartName: null, partPromptContext: null, previewInput: null, reviseInput: null });
     socket.send({ type: "design.assembly.command", message_id: id, base_revision: state.sessionRevision,
       ledger_id: cap.ledger_id, ...(cap.version !== 1 ? { owner_path: state.assemblyOwnerPath } : {}), scope: "assembly_definition", operations });
   },
@@ -697,13 +815,16 @@ export const useStore = create<State>((set, get) => ({
     const changed = id !== state.selectedSourceId || !samePath(path, state.selectedSourcePath);
     if (state.sourceRequest && !changed) return;
     if (!preserveInput && changed && !requestNumericDraftDiscard(window)) return;
-    if (changed) get().invalidateFeaturePrompt();
+    if (changed) {
+      if (!preserveInput && state.selectedSourceId && state.chatContext.started) get().newChatTopic();
+      get().invalidateFeaturePrompt();
+    }
     get().invalidateAssemblyPrompt();
     get().clearGeometry(true);
     const keepIndependence = preserveInput && !changed && !!state.independenceDraft;
     set({ independenceDraft: keepIndependence ? state.independenceDraft : null, faceAttachment: null, interference: null, selectedSourceId: id, selectedSourcePath: path, sourceView: null, sourceError: null, sourceContextWarning: null, assemblySelection: null,
       ...(keepIndependence ? {} : { assemblyOwnerId: state.primaryLedgerId, assemblyOwnerPath: [], assemblyCapabilities: null, assemblyDiscovery: null }),
-      ...(preserveInput ? {} : { featurePromptTarget: null, newPartName: null }) });
+      ...(preserveInput ? {} : { featurePromptTarget: null, newPartName: null, partPromptContext: null }) });
     if (state.sourceRequest) { set({ sourceLoading: true, sourceRequest: { ...state.sourceRequest } }); return; }
     if (!id) {
       set({ sourceLoading: false });
@@ -789,24 +910,41 @@ export const useStore = create<State>((set, get) => ({
     const state = get();
     if (state.faceAttachment || state.sourceLoading || state.busy || state.preview || state.draft || state.draftStarting) return;
     if (!requestNumericDraftDiscard(window)) return;
-    set({ newPartName: name?.trim() || null, featurePromptTarget: null, featurePromptBlocked: false, selections: [], assemblyPromptTarget: null, assemblyPromptBlocked: false });
+    set({ newPartName: name?.trim() || null, partPromptContext: null, featurePromptTarget: null, featurePromptBlocked: false, selections: [], assemblyPromptTarget: null, assemblyPromptBlocked: false });
     window.dispatchEvent(new CustomEvent("cadenza:revise", { detail: "" }));
   },
 
   submitPartPrompt(text) {
     if (multipartBlocksPrompt(get())) return false;
-    const state = get(), prompt = text.trim();
+    const state = get(), answer = text.trim();
     if (!state.partCapabilities || !state.newPartName || !state.agentsAvailable || state.sourceLoading
       || state.busy || state.preview || state.draft || state.draftStarting || state.connection !== "open"
-      || !prompt || prompt.length > state.limits.max_prompt_chars) return false;
+      || !answer || answer.length > state.limits.max_prompt_chars) return false;
+    const version = state.partCapabilities.version >= 2 && state.gearCapabilities && state.capabilities?.revolve
+      ? state.partCapabilities.version === 3 && state.patternCapabilities ? 3 : 2 : 1;
+    const previous = state.chatContext.enabled ? null : state.partPromptContext;
+    if (previous?.question && (previous.sessionId !== state.sessionId || previous.revision !== state.sessionRevision
+      || previous.name !== state.newPartName || previous.version !== version)) {
+      set({ partPromptContext: null });
+      get().say({ kind: "error", text: "The part request changed. Please send the complete part description again." });
+      return false;
+    }
+    const replying = !!previous?.question;
+    const prompt = replying ? `Original request:\n${previous.prompt}\n\nQuestion:\n${previous.question}\n\nAnswer:\n${answer}` : answer;
+    if (prompt.length > state.limits.max_prompt_chars || (replying && previous.turns >= 4)) {
+      get().say({ kind: "error", text: "This clarification has reached its limit. Shorten your answer, or cancel creation mode and start with a shorter complete description." });
+      return false;
+    }
     const messageId = `part_${nextId()}`;
+    if (!socket.sendWhenOpen({ type: "design.part.prompt", message_id: messageId, base_revision: state.sessionRevision,
+      name: state.newPartName, prompt, ...(version >= 2 ? { creation_version: version } : {}),
+      images: state.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) })) return false;
     set({ interference: null, partRequest: messageId, busy: true, phase: "Interpreting new part",
+      partPromptContext: state.chatContext.enabled ? null : { requestId: messageId, sessionId: state.sessionId, revision: state.sessionRevision,
+        name: state.newPartName, version, prompt, question: null, turns: replying ? previous.turns + 1 : 1 },
       previewInput: { selections: [], attachments: state.attachments, activeLedgerIds: state.activeLedgerIds,
         newPartName: state.newPartName } });
-    socket.send({ type: "design.part.prompt", message_id: messageId, base_revision: state.sessionRevision,
-      name: state.newPartName, prompt, ...(state.partCapabilities.version >= 2 && state.gearCapabilities && state.capabilities?.revolve
-        ? { creation_version: state.partCapabilities.version === 3 && state.patternCapabilities ? 3 : 2 } : {}), images: state.attachments.map(({ media_type, data, name }) => ({ media_type, data, name })) });
-    get().say({ kind: "user", text: `New part ${state.newPartName}: ${prompt}`, images: state.attachments.map(a => a.previewUrl) });
+    get().say({ kind: "user", text: `New part ${state.newPartName}: ${answer}`, images: state.attachments.map(a => a.previewUrl) });
     return true;
   },
 
@@ -841,6 +979,7 @@ export const useStore = create<State>((set, get) => ({
   connect() {
     socket.connect(
       {
+        preparePrompt: frame => get().prepareConversation(frame),
         onState: (state, detail) => {
           if (state !== "open" && (get().draft || get().draftStarting)) {
             if (get().preview?.draft_id) {
@@ -851,12 +990,14 @@ export const useStore = create<State>((set, get) => ({
             set({ draft: null, draftProposal: null, draftEntityId: null, draftFocus: null, draftRequest: null, draftStarting: false, draftError: null, busy: false, phase: null });
           }
           if (state !== "open") {
+            if (get().chatContext.started) get().say({ kind: "status", text: "Connection changed. Conversation context was cleared; your accepted design is preserved." });
+            set({ chatSimplifiedThreads: false, chatContext: { enabled: false, topicId: "", started: false, scope: null, requestId: null, response: null, prompt: "" } });
             const m = get().multipart;
             if (m.active) set({ multipart: { ...emptyMultipart(), active: true, brief: m.brief, mode: m.mode,
               error: "Connection changed. Review a fresh plan before generating." }, ...(m.request ? { busy: false, phase: null } : {}) });
             get().invalidateFeaturePrompt();
             set({ explicitSourceScope: false });
-            set({ interference: null, sourceFaceAvailable: false });
+            set({ interference: null, sourceFaceAvailable: false, sourceChatAvailable: false });
             if (get().assemblyPromptRequest) set({ busy: false, phase: null });
             get().invalidateAssemblyPrompt();
             surfaceRequest++;
@@ -864,7 +1005,7 @@ export const useStore = create<State>((set, get) => ({
             set({ assemblyCapabilities: null, assemblyDiscovery: null, assemblyRequest: null, assemblySelection: null,
               assemblyOwnerId: null, assemblyOwnerPath: [], assemblyVersion: 4, faceAttachment: null,
               independenceDraft: null, independenceApply: null, independentResult: null,
-              partCapabilities: null, partDiscovery: null, partVersion: 3, partRequest: null, newPartName: null,
+              partCapabilities: null, partDiscovery: null, partVersion: 3, partRequest: null, newPartName: null, partPromptContext: null,
               selectedSourceId: null, selectedSourcePath: null, sourceContextWarning: null, sourceRequest: null, sourceView: null, sourceLoading: false, sourceError: null });
           }
           if (state !== "open") previewRequest++;
@@ -880,9 +1021,18 @@ export const useStore = create<State>((set, get) => ({
   },
 
   onFrame(frame) {
+    if (frame.type === "design.multipart.planning.status" && frame.phase === "thinking" && frame.assistant_mode) {
+      const s = get();
+      if (s.connection !== "open" || s.multipart.active || frame.message_id !== s.chatContext.requestId) return;
+      set({ multipart: { ...emptyMultipart(), active: true, mode: frame.assistant_mode, brief: s.chatContext.originalPrompt ?? s.chatContext.prompt,
+        request: { id: frame.message_id, kind: "prompt" }, phase: "planning" },
+        busy: true, phase: "Planning parts and assembly" });
+      window.dispatchEvent(new Event("cadenza:multipart"));
+      return;
+    }
     const mp = get().multipart;
     const mpId = "message_id" in frame ? frame.message_id : null;
-    if (frame.type.startsWith("design.multipart.") || mpId?.startsWith("mp_")) {
+    if (frame.type.startsWith("design.multipart.") || mpId?.startsWith("mp_") || (mp.request && mpId === mp.request.id)) {
       const s = get();
       if (!mp.active || s.connection !== "open") return;
       if (mpId === mp.discovery) {
@@ -901,13 +1051,15 @@ export const useStore = create<State>((set, get) => ({
       if (!mp.request || mpId !== mp.request.id) return;
       if (frame.type === "design.multipart.plan") {
         if (frame.primary_ledger_id !== s.primaryLedgerId || frame.base_revision !== s.sessionRevision
-          || !["prompt", "revise"].includes(mp.request.kind)
-          || (mp.request.kind === "revise" && frame.revised_from !== mp.response?.plan_id)) return;
-        set({ multipart: { ...mp, response: frame.result.kind === "unsupported" ? null : frame, request: null, cancelId: null,
+          || !["prompt", "revise", "generate"].includes(mp.request.kind)
+          || (mp.request.kind !== "prompt" && frame.revised_from !== mp.response?.plan_id)
+          || (mp.request.kind === "generate" && (frame.result.kind !== "ready" || !frame.result.conflict))) return;
+        set({ multipart: { ...mp, mountingHandoff: undefined, response: frame.result.kind === "unsupported" ? null : frame, request: null, cancelId: null,
           phase: frame.result.kind === "unsupported" ? "failed" : frame.result.kind, error: frame.result.kind === "unsupported" ? frame.result.reason : null },
           busy: false, phase: null });
         get().say({ kind: "assistant", text: frame.result.kind === "clarification" ? frame.result.question
-          : frame.result.kind === "unsupported" ? frame.result.reason : "Your parts and assembly plan is ready. Open Plan to review it before generating." });
+          : frame.result.kind === "unsupported" ? frame.result.reason : frame.result.conflict?.question ?? "Your parts and assembly plan is ready. Open Plan to review it before generating." });
+        if (!mp.capabilities && frame.result.kind === "ready" && !frame.result.fixed_geometry) get().discoverMultipart();
         return;
       }
       if (frame.type === "design.multipart.planning.status" || frame.type === "design.multipart.status") {
@@ -930,7 +1082,8 @@ export const useStore = create<State>((set, get) => ({
         void get().loadPreview(frame); return;
       }
       if (frame.type === "error" || frame.type === "geometry.failed") {
-        const retain = mp.request.kind === "revise" || (mp.request.kind === "prompt" && mp.response?.result.kind === "clarification")
+        const retain = mp.request.kind === "revise" || (mp.request.kind === "prompt" &&
+          (mp.response?.result.kind === "clarification" || (mp.response?.result.kind === "ready" && mp.response.result.can_refine)))
           || (mp.request.kind === "generate" && !mp.request.started && frame.code === "BUSY");
         const missing = frame.code === "REVISION_CONFLICT" || (frame.code === "BAD_MESSAGE" && mp.request.kind === "discard");
         set({ multipart: { ...mp, request: null, cancelId: null, response: missing || !retain ? null : mp.response,
@@ -987,17 +1140,35 @@ export const useStore = create<State>((set, get) => ({
         && id !== state.featurePromptDiscovery && id !== state.capabilityRequest && id !== state.gearDiscovery && id !== state.patternDiscovery && id !== state.partDiscovery && id !== state.assemblyDiscovery && id !== state.assemblyPromptDiscovery) return;
     }
     switch (frame.type) {
+      case "conversation.state": {
+        const c = get().chatContext;
+        if (frame.session_id !== get().sessionId || frame.topic_id !== c.topicId || frame.message_id !== c.requestId || frame.revision !== get().sessionRevision || get().connection !== "open") break;
+        set({ chatContext: { ...c, response: frame } });
+        if (get().unifiedChat && frame.question) {
+          // A failed answer can restore the original question under the retry response's message ID.
+          const requestId = frame.reply_to ?? frame.message_id;
+          const clarification = { ...frame, message_id: requestId };
+          const existing = get().conversation.some(item => item.kind === "assistant" && item.requestId === requestId);
+          if (!existing) get().say({ kind: "assistant", requestId, text: frame.question, clarification });
+          else set({ conversation: get().conversation.map(item => item.kind === "assistant" && item.requestId === requestId
+            ? { ...item, text: frame.question!, clarification } : item) });
+        }
+        if (frame.question) window.dispatchEvent(new CustomEvent("cadenza:revise", { detail: "" }));
+        break;
+      }
       case "session.ready":
+        set({ unifiedChat: !!frame.unified_chat, chatChoiceId: null });
+        set({ chatSimplifiedThreads: false, chatContext: { enabled: frame.conversation_version === 1, topicId: `topic_${nextId()}`, started: false, scope: null, requestId: null, response: null, prompt: "" } });
         set({ multipart: emptyMultipart() });
         get().invalidateFeaturePrompt();
         set({ explicitSourceScope: false });
-        set({ interference: null, sourceFaceAvailable: false });
+        set({ interference: null, sourceFaceAvailable: false, sourceChatAvailable: false });
         get().invalidateAssemblyPrompt();
         set({ assemblyCapabilities: null, assemblyDiscovery: null, assemblyRequest: null, assemblySelection: null,
           assemblyOwnerId: null, assemblyOwnerPath: [], assemblyVersion: 4, faceAttachment: null,
           independenceDraft: null, independenceApply: null, independentResult: null });
         set({ primaryLedgerId: frame.primary_ledger_id ?? null, partCapabilities: null, partDiscovery: null, partVersion: 3,
-          partRequest: null, newPartName: null, selectedSourceId: null, selectedSourcePath: null, sourceContextWarning: null, sourceRequest: null,
+          partRequest: null, newPartName: null, partPromptContext: null, selectedSourceId: null, selectedSourcePath: null, sourceContextWarning: null, sourceRequest: null,
           sourceView: null, sourceLoading: false, sourceError: null });
         set({ capabilities: null, capabilityRequest: null, featurePromptAvailable: false, patternCapabilities: null, patternDiscovery: null, gearCapabilities: null, gearDiscovery: null,
           featurePromptDiscovery: null, featurePromptRequest: null, featurePromptTarget: null });
@@ -1141,7 +1312,8 @@ export const useStore = create<State>((set, get) => ({
       case "design.prompt.capabilities":
         if (get().connection !== "open" || frame.session_id !== get().sessionId
           || frame.message_id !== get().featurePromptDiscovery) break;
-        set({ explicitSourceScope: frame.version === 1 && frame.scope === "source" && frame.max_operations === 32 && frame.explicit_source_scope === true,
+        set({ sourceChatAvailable: frame.version === 1 && frame.scope === "source" && frame.max_operations === 32 && frame.source_chat === true,
+          explicitSourceScope: frame.version === 1 && frame.scope === "source" && frame.max_operations === 32 && frame.explicit_source_scope === true,
           sourceFaceAvailable: frame.source_faces === true, featurePromptDiscovery: null, featurePromptAvailable: frame.version === 1
           && frame.scope === "source" && frame.max_operations === 32 });
         break;
@@ -1203,13 +1375,21 @@ export const useStore = create<State>((set, get) => ({
         set({ interference: null, busy: true, phase: frame.detail ? `${frame.phase}: ${frame.detail}` : frame.phase });
         if (frame.phase === "done") set({ busy: false, phase: null,
           ...(frame.message_id === get().assemblyPromptRequest?.id ? { assemblyPromptRequest: null } : {}),
-          ...(frame.message_id === get().partRequest ? { partRequest: null } : {}),
+          ...(frame.message_id === get().partRequest ? { partRequest: null,
+            ...(!get().partPromptContext?.question ? { partPromptContext: null } : {}) } : {}),
           ...(frame.message_id === get().featurePromptRequest ? { featurePromptRequest: null } : {}) });
         break;
 
       case "agent.message":
+        if (get().unifiedChat && get().conversation.some(item => item.kind === "assistant" && item.requestId === frame.message_id && item.clarification)) break;
+        if (frame.message_id === get().partRequest && get().partPromptContext?.requestId === frame.message_id) {
+          const context = get().partPromptContext!;
+          set({ partPromptContext: frame.needs_clarification ? { ...context, question: frame.text } : null });
+          if (frame.needs_clarification) window.dispatchEvent(new CustomEvent("cadenza:revise", { detail: "" }));
+        }
         get().say({
           kind: "assistant",
+          requestId: frame.message_id,
           text: frame.text,
           assumptions: frame.assumptions?.length ? frame.assumptions : undefined,
         });
@@ -1218,13 +1398,20 @@ export const useStore = create<State>((set, get) => ({
       case "ledger.updated":
         set({ interference: null });
         if (frame.revision < get().sessionRevision) break;
+        if (frame.revision > get().sessionRevision && get().chatContext.response) {
+          const c = get().chatContext;
+          set({ chatSimplifiedThreads: false, chatContext: { ...c, response: { ...c.response!, simplification_available: false, revision: frame.revision, question: null, reply_to: null, handoff_name: null } } });
+        }
         if (get().multipart.active && frame.revision > get().sessionRevision) {
           const m = get().multipart;
           if (m.phase === "preview") get().clearAttachments();
           set({ multipart: m.phase === "preview" ? emptyMultipart() : { ...m, request: null, cancelId: null,
             phase: "stale", error: "The project changed. Discard this plan and review a new request." } });
         }
-        get().invalidateFeaturePrompt();
+        // Source chat can resume on the same occurrence after Apply, with fresh shared consent.
+        if (get().featurePromptTarget?.sourceChat && frame.revision > get().sessionRevision)
+          set({ featurePromptTarget: null, featurePromptBlocked: false });
+        else get().invalidateFeaturePrompt();
         {
           const state = get(), applied = state.independenceApply;
           const rows = assemblyRows(frame.store, state.primaryLedgerId ?? "");
@@ -1241,7 +1428,7 @@ export const useStore = create<State>((set, get) => ({
         set({ assemblyRequest: null, assemblySelection: null });
         if (!assemblyRows(frame.store, get().primaryLedgerId ?? "").some(row => row.path === get().selectedSourcePath?.join("/")
           && row.source?.project_id === get().selectedSourceId)) set({ selectedSourcePath: null });
-        set({ featurePromptTarget: null, featurePromptRequest: null, partRequest: null, newPartName: null,
+        set({ featurePromptTarget: null, featurePromptRequest: null, partRequest: null, newPartName: null, partPromptContext: null,
           faceAttachment: null, sourceRequest: null, sourceView: null, sourceLoading: !!(get().selectedSourceId && frame.store[get().selectedSourceId!]), sourceError: null,
           selectedSourceId: get().selectedSourceId && frame.store[get().selectedSourceId!] ? get().selectedSourceId : null });
         previewRequest++;
@@ -1434,7 +1621,7 @@ export const useStore = create<State>((set, get) => ({
         if (frame.message_id === get().independenceApply?.id) set({ independenceApply: null });
         if (frame.message_id === get().assemblyRequest) set({ assemblyRequest: null });
         if (frame.message_id === get().assemblyPromptRequest?.id) set({ assemblyPromptRequest: null });
-        if (frame.message_id === get().partRequest) set({ partRequest: null });
+        if (frame.message_id === get().partRequest) set({ partRequest: null, partPromptContext: null });
         if (frame.message_id === get().featurePromptRequest) set({ featurePromptRequest: null });
         // Older servers reject discovery before parsing a request ID. This query
         // never owns the busy flag, including when a legacy edit is in flight.
@@ -1475,7 +1662,7 @@ export const useStore = create<State>((set, get) => ({
     if (source === "local" && (get().preview || get().draft || get().draftStarting)) return;
     if (source === "local") get().invalidateFeaturePrompt();
     if (source === "local") { set({ interference: null }); get().invalidateAssemblyPrompt(); }
-    if (source === "local") set({ independenceDraft: null, independenceApply: null, independentResult: null, faceAttachment: null, assemblySelection: null, assemblyOwnerId: null, assemblyOwnerPath: [], assemblyCapabilities: null, assemblyDiscovery: null, featurePromptTarget: null, featurePromptRequest: null, selectedSourceId: null, selectedSourcePath: null, sourceContextWarning: null, sourceRequest: null, sourceView: null, sourceLoading: false, newPartName: null });
+    if (source === "local") set({ independenceDraft: null, independenceApply: null, independentResult: null, faceAttachment: null, assemblySelection: null, assemblyOwnerId: null, assemblyOwnerPath: [], assemblyCapabilities: null, assemblyDiscovery: null, featurePromptTarget: null, featurePromptRequest: null, selectedSourceId: null, selectedSourcePath: null, sourceContextWarning: null, sourceRequest: null, sourceView: null, sourceLoading: false, newPartName: null, partPromptContext: null });
     if (source === "server" && revision !== get().sessionRevision) return;
     const generation = get().geometryGeneration + 1;
     // The viewport subscribes to this event rather than the store reading into
@@ -1620,7 +1807,7 @@ export const useStore = create<State>((set, get) => ({
       set({ multipart: { ...state.multipart, error: "Connection unavailable. The preview decision was not sent." } }); return;
     }
     previewRequest++;
-    set({ partRequest: null, assemblyRequest: null, assemblyPromptRequest: null });
+    set({ partRequest: null, partPromptContext: null, assemblyRequest: null, assemblyPromptRequest: null });
     if (action === "apply" && preview.display_ledger_id && state.partCapabilities) {
       set({ selectedSourceId: preview.display_ledger_id,
         selectedSourcePath: state.selectedSourceId === preview.display_ledger_id ? state.selectedSourcePath : null, sourceView: null });
@@ -1871,7 +2058,7 @@ export const useStore = create<State>((set, get) => ({
         : feature.kind === "revolve" ? !state.capabilities.revolve || (!!feature.parameters.corner_ids && state.capabilities.version !== 3) || !!revolveReason(feature)
         : !simpleFeature(feature) || !state.capabilities.features.some(c => c.kind === feature.kind))))) return;
     if (!requestNumericDraftDiscard(window)) return;
-    set({ interference: null, newPartName: null, featurePromptBlocked: false,
+    set({ interference: null, newPartName: null, partPromptContext: null, featurePromptBlocked: false,
       featurePromptTarget: { ledgerId, ...(featureId ? { featureId } : {}), sessionId: state.sessionId, revision: state.sessionRevision,
         componentPath: state.selectedSourceId === ledgerId && state.selectedSourcePath ? [...state.selectedSourcePath] : null, sharedConfirmed: false }, selections: [],
       assemblyPromptTarget: null, assemblyPromptBlocked: false });
@@ -1881,7 +2068,7 @@ export const useStore = create<State>((set, get) => ({
 
   submitFeaturePrompt(text) {
     if (multipartBlocksPrompt(get())) return false;
-    const state = get(), target = state.featurePromptTarget, prompt = text.trim();
+    const state = get(), target = composerSourceTarget(state), prompt = text.trim();
     if (state.sourceLoading || !target || !state.featurePromptAvailable || !state.capabilities || !state.agentsAvailable
       || state.connection !== "open" || state.busy || state.preview || state.draft || state.draftStarting
       || state.model?.source === "local" || !prompt || prompt.length > state.limits.max_prompt_chars) return false;
@@ -1894,7 +2081,7 @@ export const useStore = create<State>((set, get) => ({
     if ((uses.length > 1 || target.componentPath) && !state.explicitSourceScope) {
       get().say({ kind: "status", text: "This server needs an update for contextual or shared AI edits. Numeric controls remain available." }); return false;
     }
-    if (uses.length > 1 && !target.sharedConfirmed) {
+    if (uses.length > 1 && !target.sharedConfirmed && !target.sourceChat) {
       get().say({ kind: "status", text: "Confirm shared geometry editing, or make the selected part independent first." }); return false;
     }
     if (!ledger || ledger.assembly || (target.featureId && (!feature || (isPattern(feature) ? !state.patternCapabilities || !!patternReason(feature, ledger)
@@ -1916,6 +2103,7 @@ export const useStore = create<State>((set, get) => ({
       previewInput: { selections: [], attachments: state.attachments, activeLedgerIds: state.activeLedgerIds,
         featurePromptTarget: target } });
     socket.send({ type: "design.prompt", message_id: messageId, base_revision: state.sessionRevision,
+      ...(target.sourceChat ? { source_chat: true } : {}),
       ledger_id: target.ledgerId, feature_id: target.featureId ?? null, scope: "source", prompt,
       ...(state.explicitSourceScope ? { edit_context: { component_path: target.componentPath, shared_source_confirmed: target.sharedConfirmed } } : {}),
       ...(target.postBoreTarget ? {post_bore_target:target.postBoreTarget} : {}),
@@ -1969,12 +2157,16 @@ export const useStore = create<State>((set, get) => ({
       get().say({ kind: "status", text: "The part target changed. Choose an AI edit action again or clear part mode." }); return;
     }
     if (get().sourceLoading) return;
-    if (get().selectedSourceId && !get().featurePromptTarget) {
+    if (get().selectedSourceId && !composerSourceTarget(get())) {
       get().say({ kind: "status", text: "Choose Add with AI or select a feature to edit in this part." }); return;
     }
-    if (get().featurePromptTarget) { get().submitFeaturePrompt(text); return; }
+    if (composerSourceTarget(get())) {
+      if (get().unifiedChat && unifiedPartVersion(get()) === null) return;
+      get().submitFeaturePrompt(text); return;
+    }
+    if (get().unifiedChat && unifiedPartVersion(get()) === null) return;
     if (get().preview || get().draft || get().draftStarting) return;
-    if (get().busy) return;
+    if (get().busy || (get().chatContext.enabled && get().connection !== "open")) return;
     if (get().model?.source === "local") {
       get().say({ kind: "status", text: "This is a local preview. Reconnect to restore your editable server design, or start a new design." });
       return;
@@ -1989,7 +2181,7 @@ export const useStore = create<State>((set, get) => ({
 
     socket.sendLog("info", "User submitted composer prompt", { text: prompt, images: attachments.length, targets: selections.length });
 
-    socket.sendPrompt({
+    const sent = socket.sendPrompt({
       prompt: prompt || "Build the part shown in the attached drawing.",
       images: attachments.map(({ media_type, data, name }) => ({ media_type, data, name })),
       baseRevision: get().sessionRevision,
@@ -1999,13 +2191,14 @@ export const useStore = create<State>((set, get) => ({
       activeLedgerIds: get().activeLedgerIds,
     });
 
+    if (get().unifiedChat && !sent) return;
     get().say({
       kind: "user",
       text: prompt || `(${attachments.length} sketch${attachments.length > 1 ? "es" : ""})`,
       images: attachments.map((a) => a.previewUrl),
       ...(selections.length > 0 ? { point: selections[0].point } : {}),
     });
-    set({ interference: null, busy: true, phase: "sent", attachments: [], selections: [], promptOpen: false,
+    set({ interference: null, busy: true, phase: "sent", attachments: get().chatContext.enabled ? attachments : [], selections: get().chatContext.enabled ? selections : [], promptOpen: false,
       previewInput: { selections, attachments, activeLedgerIds: get().activeLedgerIds } });
   },
 

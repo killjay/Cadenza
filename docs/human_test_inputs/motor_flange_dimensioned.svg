@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="560" viewBox="0 0 940 560">
+<rect width="940" height="560" fill="white"/><g font-family="Arial,sans-serif" font-size="18" fill="#203149">
+<text x="28" y="36" font-size="24">Motor adapter flange — dimensioned specification</text><text x="220" y="72">TOP</text><text x="655" y="170">SIDE</text>
+<circle cx="260" cy="260" r="175" fill="#e7eef6" stroke="#263e58" stroke-width="3"/>
+<circle cx="260" cy="260" r="122.5" fill="none" stroke="#7b93ac" stroke-dasharray="7 5"/>
+<path d="M65 260H455M260 65V455" stroke="#7b93ac" stroke-dasharray="9 5"/>
+<circle cx="260" cy="260" r="42" fill="white" stroke="#263e58" stroke-width="2"/><circle cx="382.5" cy="260" r="11.375" fill="white" stroke="#263e58" stroke-width="2"/><circle cx="260" cy="137.5" r="11.375" fill="white" stroke="#263e58" stroke-width="2"/><circle cx="137.5" cy="260" r="11.375" fill="white" stroke="#263e58" stroke-width="2"/><circle cx="260" cy="382.5" r="11.375" fill="white" stroke="#263e58" stroke-width="2"/>
+<rect x="520" y="220" width="350" height="35" fill="#e7eef6" stroke="#263e58" stroke-width="3"/>
+<text x="90" y="505">Simple unthreaded adapter concept</text><text x="520" y="330">Outside diameter: 100 mm</text><text x="520" y="360">Thickness: 10 mm</text><text x="520" y="390">Centre bore: Ø24 THRU</text><text x="520" y="420">4 × Ø6.5 THRU, equally spaced</text><text x="520" y="450">Bolt-circle diameter: 70 mm</text><text x="520" y="480">First hole on +X; 90° intervals</text><text x="520" y="510">Bottom Z=0 · all sizes in mm</text></g></svg>

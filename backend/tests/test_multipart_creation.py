@@ -1,12 +1,13 @@
 import asyncio
 from copy import deepcopy
+from math import pi
 from typing import Any
 
 import pytest
 
 from cadenza_backend.contracts_bridge import CadenzaError
-from cadenza_backend.session import Session
-from cadenza_backend.multipart_commands import compile_multipart, create_multipart, validate_delta
+from cadenza_backend.state.session import Session
+from cadenza_backend.assembly.multipart_commands import compile_multipart, create_multipart, validate_delta
 from cadenza_contracts.multipart_commands import MultipartCreate
 
 
@@ -34,6 +35,103 @@ def fixture_request(session, *, group=False):
 
 
 async def discard(_): pass
+
+
+def sensor_bracket_plan(session):
+    plan = fixture_request(session).model_dump(mode="json", include={"sources", "instances", "target"})
+    plan["target"]["name"] = "Sensor Bracket"
+    base, plate, cover = plan["sources"]
+    for source, name, dimensions in (
+        (base, "Mounting Base", (80, 50, 8)), (plate, "Adjustment Plate", (50, 35, 6)),
+        (cover, "Cover", (54, 30, 3)),
+    ):
+        source["name"] = name
+        length, width, height = dimensions
+        source["steps"][0]["feature"].update(kind="box", parameters=dict(length=length, width=width, height=height))
+    hole = plate["steps"][1]["feature"]
+    hole.update(name="Adjustment hole", parameters=dict(diameter=5, through=True),
+                placement=dict(origin=[-15, 0, 6], rotation_deg=[0, 0, 0]))
+    plate["steps"].append(dict(op="create_step", local_id="local_row", feature=dict(op="add_linear_pattern",
+        name="Adjustment row", target_local_id="local_bore", count=3, spacing=15, direction="+x")))
+    del plan["instances"][2]
+    for instance, source, origin, rotation in zip(plan["instances"], plan["sources"],
+            ([0, 0, 0], [0, 12, 25.5], [0, 9, 43]), ([0, 0, 0], [90, 0, 0], [0, 0, 0])):
+        instance.update(name=source["name"], placement=dict(origin=origin, rotation_deg=rotation))
+    return plan
+
+
+def verify_example_step(path, example, *, stroke=30):
+    from build123d import import_step
+    if example == "engine":
+        expected_count = 6
+        expected_volume = 60 * 60 * 40 - pi * 20.2**2 * 40
+        expected_min, expected_max = (-30, -30, stroke + 30), (30, 30, stroke + 70)
+    else:
+        expected_count = 3
+        expected_volume = 50 * 35 * 6 - 3 * pi * 2.5**2 * 6
+        expected_min, expected_max = (-25, 6, 8), (25, 12, 43)
+    exported = import_step(path)
+    assert exported.is_valid and len(exported.solids()) == expected_count
+    matches = [solid for solid in exported.solids() if solid.volume == pytest.approx(expected_volume)]
+    assert len(matches) == 1
+    box = matches[0].bounding_box()
+    assert tuple(box.min) == pytest.approx(expected_min)
+    assert tuple(box.max) == pytest.approx(expected_max)
+    if example == "engine":
+        radius = stroke / 2 + 12
+        flywheel = [solid for solid in exported.solids()
+                    if solid.volume == pytest.approx(pi * (radius**2 - 5.2**2) * 6)]
+        assert len(flywheel) == 1
+        wheel_box = flywheel[0].bounding_box()
+        assert wheel_box.max.X - wheel_box.min.X == pytest.approx(2 * radius)
+
+
+def stage_saved_engine(session):
+    from cadenza_backend.assembly.engine_demonstrator import engine_plan
+    from cadenza_contracts.ledger import EngineDimensions
+
+    request = MultipartCreate(message_id="engine", primary_ledger_id=session.primary_ledger_id,
+                              base_revision=session.revision, **engine_plan(40, 24).model_dump())
+    dimensions = EngineDimensions(piston_diameter=40, stroke=24, piston_origin="default", stroke_origin="default")
+    return compile_multipart(session, request, engine_dimensions=dimensions)
+
+
+def test_saved_engine_delta_preserves_identities_and_rejects_drift():
+    from cadenza_backend.assembly.engine_updates import stage_engine_update
+    from cadenza_backend.state.ledger_store import LedgerStore
+
+    session = Session()
+    session.commit(stage_saved_engine(session).ledgers)
+    unrelated = LedgerStore.new("Spare").ledger
+    session.commit(session.stage({unrelated.project_id: unrelated}))
+    before = session.snapshot()
+    root = before[session.primary_ledger_id]
+    candidate, summary, checks = stage_engine_update(session, stroke=30)
+    edited = candidate[session.primary_ledger_id]
+    assert edited.engine_recipe.bindings == root.engine_recipe.bindings
+    assert edited.engine_recipe.dimensions.stroke == 30 and edited.engine_recipe.dimensions.stroke_origin == "user"
+    assert edited.engine_recipe.dimensions.piston_origin == "default"
+    assert candidate[unrelated.project_id].model_dump(exclude={"revision"}) == unrelated.model_dump(exclude={"revision"})
+    assert "24 to 30 mm" in summary and any("Flywheel" in check for check in checks)
+    assert session.snapshot() == before
+
+    housing = root.engine_recipe.bindings["source_housing"]
+    for binding in root.engine_recipe.bindings.values():
+        original, updated = before[binding.source_id], candidate[binding.source_id]
+        assert [feature.id for feature in original.features] == [feature.id for feature in updated.features]
+        if original.features[0].kind == "revolve":
+            assert original.features[0].parameters.corner_ids == updated.features[0].parameters.corner_ids
+    assert stage_engine_update(session, stroke=24)[0] is None
+    diameter_candidate, _, _ = stage_engine_update(session, piston_diameter=44)
+    diameter = diameter_candidate[session.primary_ledger_id].engine_recipe.dimensions
+    assert (diameter.piston_diameter, diameter.stroke, diameter.piston_origin) == (44, 24, "user")
+    with pytest.raises(CadenzaError, match="12–42 mm"):
+        stage_engine_update(session, stroke=80)
+    changed = before[housing.source_id].model_copy(deep=True)
+    changed.features[0].parameters.length = 62
+    session.commit(session.stage({housing.source_id: changed}))
+    with pytest.raises(CadenzaError, match="Geometry|geometry"):
+        stage_engine_update(session, stroke=30)
 
 
 def test_private_compile_and_repeated_source():
@@ -95,9 +193,9 @@ def test_admission_rejects_without_mutating(defect):
 
 
 def test_native_preview_cancel_apply_history(tmp_path):
-    from cadenza_backend.edit_preview import decide_preview
+    from cadenza_backend.design.edit_preview import decide_preview
     from cadenza_contracts.messages import PreviewDecision
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.project import ProjectDocument
     session = Session(); request = fixture_request(session); before = session.snapshot()
     asyncio.run(create_multipart(session, request, discard))
@@ -143,8 +241,8 @@ def test_native_failure_preserves_entire_project(defect):
 
 @pytest.mark.parametrize("failed_step", [1, 3, 4])
 def test_worker_failure_never_leaves_orphans(monkeypatch, failed_step):
-    from cadenza_backend import multipart_commands as commands
-    from cadenza_backend.geometry_bridge import BuildOutcome
+    from cadenza_backend.assembly import multipart_commands as commands
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
     calls = []
     async def build(*args):
         calls.append(args)
@@ -157,7 +255,7 @@ def test_worker_failure_never_leaves_orphans(monkeypatch, failed_step):
 
 @pytest.mark.parametrize("defect", ["omitted", "duplicate", "existing", "mixed"])
 def test_recipe_verification_requires_all_new_sources(defect):
-    from cadenza_backend.edit_preview import verify_edit
+    from cadenza_backend.design.edit_preview import verify_edit
     session = Session(); prepared = compile_multipart(session, fixture_request(session))
     ids = [s.project_id for s in prepared.sources.values()]
     options: dict[str, Any] = {}
@@ -170,7 +268,7 @@ def test_recipe_verification_requires_all_new_sources(defect):
 
 
 def test_sixteen_instances_and_reused_source_do_not_change_definitions():
-    from cadenza_backend.ledger_store import LedgerStore
+    from cadenza_backend.state.ledger_store import LedgerStore
     session = Session(); request = fixture_request(session)
     accepted = compile_multipart(session, request).sources["source_spacer"]
     session.stores[accepted.project_id] = LedgerStore(accepted)
@@ -190,9 +288,9 @@ def test_sixteen_instances_and_reused_source_do_not_change_definitions():
 
 
 def test_progress_delivery_failure_discards_candidate(monkeypatch):
-    from cadenza_backend import multipart_commands as commands
-    from cadenza_backend.geometry_bridge import BuildOutcome
-    from cadenza_backend.edit_preview import PendingPreview
+    from cadenza_backend.assembly import multipart_commands as commands
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
+    from cadenza_backend.design.edit_preview import PendingPreview
     async def build(*args): return BuildOutcome(ok=True, stub=False, detail="fixture")
     async def publish(session, ledgers, outcome, message_id, emit, **kwargs):
         from cadenza_contracts.messages import PreviewReady
@@ -208,8 +306,8 @@ def test_progress_delivery_failure_discards_candidate(monkeypatch):
 
 
 def test_rejected_duplicate_does_not_discard_existing_preview():
-    from cadenza_backend.edit_preview import PendingPreview
-    from cadenza_backend.geometry_bridge import BuildOutcome
+    from cadenza_backend.design.edit_preview import PendingPreview
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
     from cadenza_contracts.messages import PreviewReady
     session = Session(); request = fixture_request(session)
     message = PreviewReady(message_id=request.message_id, preview_id="existing", base_revision=0,
@@ -239,10 +337,10 @@ def test_add_group_retains_existing_planar_contact():
 
 
 def test_reuse_rounded_source_preserves_v14():
-    from geometry.tests.test_hollow_post_bores import document
+    from geometry_engine.tests.test_hollow_post_bores import document
     from cadenza_geometry.edge_references import edge_candidates
     from cadenza_geometry.builder import build_solid
-    from cadenza_backend.ledger_store import LedgerStore
+    from cadenza_backend.state.ledger_store import LedgerStore
     from cadenza_contracts.project import document_version
     from cadenza_contracts.ledger import Ledger
     from .test_edge_modifiers import resolve

@@ -2,12 +2,12 @@ import asyncio
 import json
 from unittest.mock import AsyncMock
 import pytest
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
 from cadenza_contracts.messages import DesignPrompt
 from cadenza_geometry.edge_references import edge_candidates
 from cadenza_geometry.builder import build_solid
-from geometry.tests.test_hollow_post_bores import document
+from geometry_engine.tests.test_hollow_post_bores import document
 from . import test_edge_modifiers as edges
 
 

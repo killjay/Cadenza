@@ -1,0 +1,27 @@
+{
+  "request_id": "b3_i19",
+  "prompt": "Inside the mounding hole add a screw that mounds perfectly into the mounding hole. Make sure to keep the length of the screw long and add a bolt to it. add threads in the screw as well as in the inside of the hole.",
+  "emit": {
+    "$PARAMETER_NAME": {
+      "response": {
+        "kind": "unsupported",
+        "reason": "I can't do this as asked. Two blockers: (1) Modeled thread helices aren't available, so I can't cut real threads inside the \u00d86.5 mm mounting holes or on a screw \u2014 renaming or resizing a hole would not make it threaded. (2) The Mounting Hole Pattern is currently selected as the edit target, and a selected-feature action can only modify that feature; it cannot create new geometry such as a screw or bolt. To add fastener bodies, clear the selection and use Add with AI, and tell me the screw standard, length and whether a plain unthreaded shank representation is acceptable."
+      },
+      "task": {
+        "goal": "Add a screw that fits the \u00d86.5 mm mounting hole of MotorFlange, with a long shank plus a bolt/nut, and threads on both the screw and the inside of the mounting hole. Blocked: modeled threads are unavailable, and the Mounting Hole Pattern is pinned so no new features can be created in this action.",
+        "pending": [
+          "Screw sized to \u00d86.5 mm mounting hole, long shank",
+          "Mating bolt/nut for the screw",
+          "Threads on screw and inside mounting hole (not modelable)",
+          "Needs selection cleared and Add with AI for new bodies",
+          "Need screw standard and length from user"
+        ],
+        "thread_mode": "physical",
+        "new_source_name": "",
+        "adds_components": true,
+        "edits_source": true,
+        "clarification_choices": []
+      }
+    }
+  }
+}

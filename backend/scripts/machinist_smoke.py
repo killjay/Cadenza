@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from cadenza_backend.agents.machinist import run_machinist
+from cadenza_backend.agents.machinist.machinist_client import run_machinist
 from cadenza_backend.config import get_settings
 from cadenza_backend.contracts_bridge import (
     BoxFeature,
@@ -22,8 +22,8 @@ from cadenza_backend.contracts_bridge import (
     Metadata,
     Placement,
 )
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.spatial_stub import resolve_target
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.geometry_gateway.spatial_stub import resolve_target
 
 BASE_ID = "feat_base_plate_9f2a"
 

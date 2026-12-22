@@ -20,6 +20,65 @@ Reviewers: open [the product walkthrough](docs/product_walkthrough.html) in a br
 
 ## Running it on localhost
 
+### Windows: launch your existing checkout
+
+If you have already installed the dependencies, use these steps each time you
+want to test. For a fresh checkout, complete the setup steps below first.
+Both the backend and frontend must stay running in **separate PowerShell terminals**.
+Replace the checkout path if yours is different.
+
+**1. Start the backend in terminal 1:**
+
+```powershell
+Set-Location "C:\Users\Yedokth\Desktop\Git_proj\Cadenza"
+.\.venv\Scripts\python.exe -m uvicorn cadenza_backend.app:app --host 127.0.0.1 --port 8000
+```
+
+Wait for `Application startup complete`. Use the root `.venv`; activation is
+not required. This command intentionally leaves automatic reload off so edits
+to backend files do not interrupt a manual test session.
+
+**2. Start the frontend in terminal 2:**
+
+```powershell
+Set-Location "C:\Users\Yedokth\Desktop\Git_proj\Cadenza\web"
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+**3. Open <http://127.0.0.1:5173/> in your browser.**
+
+This is the interactive application. The separate evaluation/Observer viewer
+is for watching test runs. Keep both terminals open while using the application.
+If a port is already in use, stop the old server with `Ctrl+C` in its terminal
+before starting this checkout. `--strictPort` prevents an unnoticed switch to
+another frontend address.
+
+**4. Check the backend before submitting an AI prompt.** In another PowerShell
+terminal, run:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health | ConvertTo-Json -Depth 4
+```
+
+Look for `status: "ok"`, `geometry: "build123d"`, and `ai_available: true`.
+This checks configuration; it does not verify API credit or make a paid AI call.
+If AI is unavailable, set `ANTHROPIC_API_KEY` (or another supported provider key)
+in the repository-root `.env` and restart the backend. Keep an existing `.env`;
+do not overwrite it with the example. A `backend/.env`, if present, overrides
+the root file; environment variables can also override file settings.
+
+**5. Test, save, and restart safely.**
+
+- Use a fresh project for a clean test, or open a previously saved project.
+- Review proposed changes and choose **Apply** or **Cancel** when offered.
+- **Save your project before refreshing the browser or restarting either server.**
+  Pending previews and conversational context do not survive reconnect/restart.
+- To load backend changes or changed API settings, press `Ctrl+C` in terminal 1,
+  rerun its command, refresh the browser, and reopen your saved project.
+- To stop the application, save first, then press `Ctrl+C` in both server terminals.
+- If a test fails, download diagnostics from the UI and record the prompt,
+  expected result, and a screenshot. See the [testing guide](docs/real_world_human_testing.html).
+
 ### Prerequisites
 
 | | Version | Notes |
@@ -45,20 +104,28 @@ $EDITOR .env          # set ANTHROPIC_API_KEY=sk-ant-…
 
 ### 2. Build the Python environment
 
+For Windows PowerShell, create the root configuration only if it does not exist,
+then edit it locally (never share or commit API keys):
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
 Use one root `.venv` containing shared contracts, geometry and backend. Native CAD
 runs in child workers using the backend's interpreter, so that interpreter must
 contain build123d. From the repository root:
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ./shared -e ./geometry -e ./backend
+uv pip install --python .venv/bin/python -e ./shared -e ./geometry_engine -e ./backend
 ```
 
 Windows PowerShell equivalent (no activation required):
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ./shared -e ./geometry -e ./backend
+.\.venv\Scripts\python.exe -m pip install -e ./shared -e ./geometry_engine -e ./backend
 ```
 
 That installs the three local packages as editable (`cadenza-contracts`,
@@ -69,6 +136,14 @@ websockets and build123d in behind them.
 
 ```bash
 cd web && npm ci && cd ..
+```
+
+Windows PowerShell (also works without `&&` support):
+
+```powershell
+Set-Location web
+npm ci
+Set-Location ..
 ```
 
 `occt-wasm` ships a ~22 MB `.wasm` payload, so the first install is not fast.
@@ -130,7 +205,7 @@ is free and runs offline.
 ```bash
 cd backend  && ../.venv/bin/python -m pytest -q
 cd shared   && ../.venv/bin/python -m pytest -q
-cd geometry && ../.venv/bin/python -m pytest -q
+cd geometry_engine && ../.venv/bin/python -m pytest -q
 cd web      && npm run typecheck && npm run build
 ```
 
@@ -148,13 +223,30 @@ shared/     Ledger schema, patch semantics, WS frame definitions, error codes,
             client imports as @cadenza/shared. Single source of truth.
 backend/    FastAPI app, /ws transport, session + revision store, coordinator,
             and the agent personas. Never imports build123d.
-geometry/   Ledger → build123d translator, GLB/STEP export, spatial lookup,
+geometry_engine/ Ledger → build123d translator, GLB/STEP export, spatial lookup,
             face attribution. Never imports FastAPI or an LLM SDK.
 web/        React 19 + Three.js viewport, WS client, Point & Speak UI.
 ```
 
 One WebSocket carries everything: text frames are the JSON control plane, binary
 frames carry GLB and STEP bytes.
+
+See the [agent index](docs/agents.md) for card and client locations, tool access,
+and allowed handoffs.
+
+Backend code is grouped under `backend/cadenza_backend/`:
+
+| Package | Owns |
+| --- | --- |
+| `design/`, `parts/`, `assembly/`, `sketch/` | CAD commands and their prompt, preview, and planning workflows |
+| `agents/`, `orchestration/` | Agent cards, clients, tool permissions, conversation, and routing |
+| `tools/` | Functions agents can call during interpretation |
+| `geometry_gateway/` | Native worker launch and communication |
+| `state/` | Sessions, ledgers, saved projects, and artifacts |
+| `diagnostics/`, `evaluation/` | Request tracing and offline or live evaluation |
+
+The server entry point is `cadenza_backend.app:app`. The geometry kernel and
+shared contracts are still separate top-level packages.
 
 | Doc | What's in it |
 |---|---|
@@ -183,5 +275,6 @@ Vision needs Anthropic or OpenRouter. A DeepSeek-only configuration has no
 vision-capable provider to route to.
 
 **WebSocket won't connect**
-The API server isn't up on 8000, or you opened the Vite URL on a different port
-than the proxy expects. Both processes must be running.
+Check that the API server is running on port 8000 and that you opened the URL
+printed by the intended frontend terminal. Vite proxies requests to the backend;
+both processes must be running.

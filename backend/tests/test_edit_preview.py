@@ -7,14 +7,14 @@ from fastapi.testclient import TestClient
 import pytest
 
 from cadenza_backend import app as transport
-from cadenza_backend.agents.model_client import ModelClient
+from cadenza_backend.agents.runtime.model_client import ModelClient
 from cadenza_backend.contracts_bridge import CadenzaError, BoxFeature, Ledger
-from cadenza_backend.design import accept_design
-from cadenza_backend.edit_preview import decide_preview, preview_parameter
-from cadenza_backend.geometry_jobs import build_design
-from cadenza_backend.orchestrator import handle_prompt
-from cadenza_backend.session import Session, LedgerStore, registry
-from cadenza_backend.projects import ProjectRepository
+from cadenza_backend.design.design import accept_design
+from cadenza_backend.design.edit_preview import decide_preview, preview_parameter
+from cadenza_backend.geometry_gateway.geometry_jobs import build_design
+from cadenza_backend.orchestration.orchestrator import handle_prompt
+from cadenza_backend.state.session import Session, LedgerStore, registry
+from cadenza_backend.state.projects import ProjectRepository
 from cadenza_contracts.messages import ParameterEdit, PreviewDecision
 
 
@@ -55,7 +55,7 @@ def decision(session, action: Literal["apply", "cancel"] = "apply", preview_id=N
 
 @pytest.mark.parametrize("fault", ["cleanup", "result_read"])
 def test_worker_failure_cannot_publish_preview(design, monkeypatch, fault):
-    from cadenza_backend import geometry_jobs as jobs
+    from cadenza_backend.geometry_gateway import geometry_jobs as jobs
     before, history, redo = design.snapshot(), list(design.history), list(design.redo)
     revision, manifest = design.revision, design.last_geometry
     artifacts = [design.artifacts.get(revision, kind) for kind in ("glb", "step")]
@@ -329,7 +329,7 @@ def test_websocket_numeric_preview_stale_apply_cancel_and_reconnect(design):
 
 
 def test_cancelled_build_never_publishes_a_candidate(design, monkeypatch):
-    from cadenza_backend import design_commands
+    from cadenza_backend.design import design_commands
     async def cancelled(*args):
         raise asyncio.CancelledError()
     monkeypatch.setattr(design_commands, "build_design", cancelled)

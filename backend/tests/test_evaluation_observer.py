@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 from typing import Any, cast
 
 import pytest
-from cadenza_backend.evaluation_observer import Observer, Manifest
-from cadenza_backend import design_evaluation as evaluation
+from cadenza_backend.evaluation.evaluation_observer import Observer, Manifest
+from cadenza_backend.evaluation import design_evaluation as evaluation
 
 
 def test_order_and_preserved_decisions(tmp_path):
@@ -36,7 +36,7 @@ def test_storage_failure_does_not_escape(tmp_path, monkeypatch):
     ("source", "part", "part"), ("assembly", "module", "root"),
 ])
 def test_initial_snapshot_and_no_provider(tmp_path, monkeypatch, route, requested, expected):
-    from cadenza_backend import geometry_jobs
+    from cadenza_backend.geometry_gateway import geometry_jobs
     snapshot = {"part": object(), "module": object(), "root": object()}
     session = SimpleNamespace(primary_ledger_id="root", stores=snapshot, snapshot=lambda: snapshot)
     build = AsyncMock(return_value=SimpleNamespace(ok=True, stub=False, glb=b"view"))
@@ -52,7 +52,7 @@ def test_initial_snapshot_and_no_provider(tmp_path, monkeypatch, route, requeste
     ("part", "root", "New part"), ("part", None, "New part"), ("assembly", None, "None"),
 ])
 def test_no_starting_geometry(tmp_path, monkeypatch, route, primary, expected):
-    from cadenza_backend import geometry_jobs
+    from cadenza_backend.geometry_gateway import geometry_jobs
     build = AsyncMock()
     monkeypatch.setattr(geometry_jobs, "build_design", build)
     session = SimpleNamespace(primary_ledger_id=primary, stores={"module": object(), "root": object()})
@@ -68,7 +68,7 @@ def test_no_starting_geometry(tmp_path, monkeypatch, route, primary, expected):
     ("unsupported", dict(kind="unsupported", reason="Unsupported edit")),
 ])
 def test_no_candidate_preserves_root_display_target(tmp_path, monkeypatch, outcome, response):
-    from cadenza_backend import geometry_jobs
+    from cadenza_backend.geometry_gateway import geometry_jobs
     monkeypatch.setattr(geometry_jobs, "build_design", AsyncMock(return_value=SimpleNamespace(ok=True, stub=False, glb=b"root-view")))
     monkeypatch.setattr(evaluation, "ModelClient", lambda **kw: pytest.fail("No SDK allowed"))
     corpus, contexts, _ = evaluation.load()

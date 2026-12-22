@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend import assembly_commands as commands, assembly_prompts as prompts
-from cadenza_backend.agents import assembly_intents as intents
-from cadenza_backend.edit_preview import verify_edit
+from cadenza_backend.assembly import assembly_commands as commands
+from cadenza_backend.assembly import assembly_prompts as prompts
+from cadenza_backend.agents.assembly_editor import assembly_editor_client as intents
+from cadenza_backend.design.edit_preview import verify_edit
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.messages import AssemblyPrompt, parse_client_message
 from backend.tests.test_assembly_commands import established, command, placement, discard, decide
@@ -49,7 +50,7 @@ def client(raw):
 
 
 def test_explicit_definition_child_and_instance_names_survive_preview_cancel():
-    from cadenza_backend.design_evaluation import state
+    from cadenza_backend.evaluation.design_evaluation import state
     session, _ = established(); before = state(session)
     text = ('Create definition "Unit definition" with Source 0 child "Unit child" at origin (0,0,0), '
         'rotation (0,0,0). Add instance "Unit instance" at (400,0,0), rotation (0,0,0).')
@@ -79,7 +80,7 @@ def test_explicit_definition_child_and_instance_names_survive_preview_cancel():
 
 @pytest.mark.parametrize("invalid", [False, True])
 def test_assumptions_preview_apply_and_invalid_state_preservation(invalid):
-    from cadenza_backend.design_evaluation import state
+    from cadenza_backend.evaluation.design_evaluation import state
     session, (a, _) = established(); before = state(session)
     raw = proposal(dict(op="set_instance_placement", component_id=a.id, placement=placement(20)))
     metadata = dict(field="placement.origin", value=[20, 0, 0] if invalid else "(20,0,0)",
@@ -218,7 +219,7 @@ def test_assembly_words_do_not_trigger_source_geometry_regexes():
 
 
 def test_real_prompt_preview_cancel_and_apply_preserve_sources():
-    from cadenza_backend.session import Session, LedgerStore
+    from cadenza_backend.state.session import Session, LedgerStore
     session, (a, _) = established(); before = session.snapshot()
     req = request(session, a.id)
     raw = proposal(dict(op="set_instance_placement", component_id=a.id, placement=placement(20)))

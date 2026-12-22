@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend.edit_preview import decide_preview, verify_edit
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.part_commands import create_part, prompt_part
-from cadenza_backend.part_recipes import compile_part_recipe
-from cadenza_backend.session import Session
+from cadenza_backend.design.edit_preview import decide_preview, verify_edit
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.parts.part_commands import create_part, prompt_part
+from cadenza_backend.parts.part_recipes import compile_part_recipe
+from cadenza_backend.state.session import Session
 from cadenza_contracts.errors import CadenzaError, ErrorCode
 from cadenza_contracts.messages import PartPrompt, PreviewDecision
 from cadenza_contracts.ledger import Ledger
@@ -145,7 +145,7 @@ def test_recipe_hole_total_counts_native_copies():
 
 
 def test_preview_cancel_apply_duplicate_history_and_reopen(tmp_path):
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.project import ProjectDocument
     session = Session()
     before = session.snapshot()
@@ -202,7 +202,7 @@ def test_supported_recipe_chains(mode):
 
 @pytest.mark.parametrize("mode", ["no_effect", "overlap", "blind_floor", "disconnected", "stale", "kernel_failure", "cancelled"])
 def test_failures_preserve_accepted_state(monkeypatch, mode):
-    from cadenza_backend import part_commands
+    from cadenza_backend.parts import part_commands
     session = Session(); before = session.snapshot()
     ops = flange()
     if mode == "no_effect": ops[2]["feature"]["placement"]["origin"][0] = 60
@@ -226,7 +226,7 @@ def test_ai_recipe_is_versioned_single_call_and_atomic(mode):
     if mode == "clarify": result = dict(kind="clarification", question="What bolt-circle diameter?")
     client = SimpleNamespace(complete_json=AsyncMock(return_value=result))
     if mode == "provider_error":
-        from cadenza_backend.agents.model_client import AIError
+        from cadenza_backend.agents.runtime.model_client import AIError
         client.complete_json.side_effect = AIError("Fixture failure")
     session = Session(); before = session.snapshot(); emitted = []
     async def emit(message): emitted.append(message)
@@ -258,7 +258,7 @@ def test_new_recipe_preserves_existing_sources_and_primary(assembly):
 
 
 def test_failed_native_verification_never_publishes_candidate(monkeypatch):
-    from cadenza_backend import edit_preview
+    from cadenza_backend.design import edit_preview
     original = edit_preview.inspect
     async def inspect(ledger, query, all_ledgers):
         if query["query_type"] == "pattern_effects":

@@ -1,7 +1,7 @@
 """Bounded private part recipes and placement-only assembly creation."""
 from typing import Annotated, Literal, Union
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from cadenza_contracts.assembly_commands import AbsolutePlacement, Name, StrictModel
 from cadenza_contracts.part_commands import PartCreationStep, LocalLinearPattern, LocalCircularPattern, validate_recipe
@@ -32,15 +32,35 @@ class AddGroupTarget(StrictModel):
     placement: AbsolutePlacement
 
 
+class ThreadedBoltRecipe(StrictModel):
+    kind: Literal["bolt"]
+    length: Annotated[float, Field(strict=True, ge=3, le=28)]
+
+
+class ThreadedNutRecipe(StrictModel):
+    kind: Literal["nut"]
+
+
 class NewSource(StrictModel):
     key: SourceKey
     name: Name
-    steps: list[PartCreationStep] = Field(min_length=1, max_length=MAX_STEPS)
+    steps: list[PartCreationStep] = Field(max_length=MAX_STEPS)
+    threaded_hardware: Annotated[Union[ThreadedBoltRecipe, ThreadedNutRecipe], Field(discriminator="kind")] | None = None
 
     @model_validator(mode="after")
     def recipe(self):
-        validate_recipe(self.steps)
+        if self.threaded_hardware is None:
+            validate_recipe(self.steps)
+        elif self.steps:
+            raise ValueError("A threaded hardware source cannot contain other recipe steps")
         return self
+
+    @model_serializer(mode="wrap")
+    def legacy_shape(self, handler):
+        result = handler(self)
+        if self.threaded_hardware is None:
+            result.pop("threaded_hardware", None)
+        return result
 
 
 class NewSourceRef(StrictModel):
@@ -136,6 +156,7 @@ PLAN_TIMEOUT_S = 60
 MAX_PLAN_CONTEXT_BYTES = 200_000
 MAX_PLAN_TURNS = 4
 MAX_PLAN_TOKENS = 16_000
+MAX_PLAN_QUESTION_CHARS = 1000
 PlanText = Annotated[str, Field(min_length=1, max_length=500)]
 
 
@@ -144,10 +165,27 @@ class MultipartPlanRequest(MultipartMessage):
     base_revision: int = Field(ge=0)
 
 
+class PlacementFit(StrictModel):
+    """Reviewed order along a positive assembly axis. Tolerances apply to the two facing limits."""
+    lower: InstanceKey
+    upper: InstanceKey
+    axis: Literal["X", "Y", "Z"]
+    movable: InstanceKey | None = None
+    lower_tolerance: float | None = Field(default=None, ge=0, le=100000)
+    upper_tolerance: float | None = Field(default=None, ge=0, le=100000)
+
+
+class PlacementConflict(StrictModel):
+    instances: list[InstanceKey] = Field(min_length=2, max_length=2)
+    question: str = Field(min_length=1, max_length=1000)
+    volume_mm3: float = Field(gt=0)
+
+
 class MultipartPlanDecision(MultipartPlanRequest):
     type: Literal["design.multipart.plan.decision"] = "design.multipart.plan.decision"
     plan_id: Identity
     action: Literal["generate", "discard"]
+    fit: PlacementFit | None = None
 
 
 class MultipartPlanRevise(MultipartPlanRequest):
@@ -186,11 +224,15 @@ class MultipartPlanReady(StrictModel):
     summary: str = Field(min_length=1, max_length=4000)
     assumptions: list[MultipartAssumption] = Field(default_factory=list, max_length=8)
     limitations: list[PlanText] = Field(min_length=1, max_length=8)
+    fixed_geometry: bool = False
+    can_refine: bool = False
+    conflict: PlacementConflict | None = None
 
 
 class MultipartClarification(StrictModel):
     kind: Literal["clarification"] = "clarification"
-    question: PlanText
+    question: str = Field(min_length=1, max_length=MAX_PLAN_QUESTION_CHARS)
+    hardware_suggestion: bool = False
 
 
 class MultipartUnsupported(StrictModel):
@@ -209,3 +251,4 @@ class MultipartPlanningStatus(MultipartMessage):
     type: Literal["design.multipart.planning.status"] = "design.multipart.planning.status"
     phase: Literal["thinking", "ready", "clarification", "unsupported", "discarded", "cancelled", "failed"]
     plan_id: Identity | None = None
+    assistant_mode: Literal["initialize", "add_group"] | None = None

@@ -3,9 +3,10 @@ import time
 from typing import cast
 
 from fastapi.testclient import TestClient
-from cadenza_backend import geometry_bridge, graph
+from cadenza_backend.geometry_gateway import geometry_bridge
+from cadenza_backend.orchestration import graph
 from cadenza_backend.app import app
-from cadenza_backend.session import Session, LedgerStore, registry
+from cadenza_backend.state.session import Session, LedgerStore, registry
 from cadenza_backend.wire import SpatialResult, Target
 from cadenza_contracts.fixtures import plate_with_hole
 from cadenza_contracts.ledger import Ledger

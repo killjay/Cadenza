@@ -5,15 +5,16 @@ from typing import Literal
 
 import pytest
 
-from cadenza_backend import sketch_prompts, sketch_intents
-from cadenza_backend.agents.model_client import ModelClient, AIError
-from cadenza_backend.agents.sketch_editor import SketchIntent
-from cadenza_backend.session import Session
-from cadenza_backend.sketch_intents import compile_intent
+from cadenza_backend.sketch import sketch_prompts
+from cadenza_backend.sketch import sketch_intents
+from cadenza_backend.agents.runtime.model_client import ModelClient, AIError
+from cadenza_backend.agents.sketch_editor.sketch_editor_card import SketchIntent
+from cadenza_backend.state.session import Session
+from cadenza_backend.sketch.sketch_intents import compile_intent
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.sketch_draft import DraftPrompt, DraftProposalDecision
 from .test_sketch_drafts import start, update, action, decision, ignore, plate
-from cadenza_backend.edit_preview import decide_preview
+from cadenza_backend.design.edit_preview import decide_preview
 
 
 def create_actions():
@@ -214,7 +215,7 @@ CORPUS = json.loads((Path(__file__).parent / "fixtures/sketch_prompt_corpus.json
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda case: case["id"])
 def test_reference_corpus_compilation(case):
     # Golden responses exercise the real proposal path, not live language quality.
-    from cadenza_backend.sketch_evaluation import evaluate_case, FixtureClient
+    from cadenza_backend.evaluation.sketch_evaluation import evaluate_case, FixtureClient
     responses = [case["response"], *([case["followup_response"]] if "followup_response" in case else [])]
     result = asyncio.run(evaluate_case(CORPUS["contexts"][case["context"]], case, FixtureClient(responses), kernel=False))
     assert result["passed"], result

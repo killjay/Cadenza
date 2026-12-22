@@ -33,6 +33,7 @@ export interface GeometryPayload {
 }
 
 export interface SocketHandlers {
+  preparePrompt?: (frame: ClientFrame) => ClientFrame;
   onState: (state: ConnectionState, detail?: string) => void;
   onFrame: (frame: ServerFrame) => void;
   /** Fired once the blobs announced by a `geometry.ready` have arrived. */
@@ -161,6 +162,10 @@ export class CadenzaSocket {
   }
 
   send(frame: ClientFrame): void {
+    if (["user.prompt", "design.prompt", "design.assembly.prompt", "design.part.prompt"].includes(frame.type)) {
+      if (this.ws?.readyState !== WebSocket.OPEN) return;
+      frame = this.handlers?.preparePrompt?.(frame) ?? frame;
+    }
     recordDiagnostic("frame.sent", frame);
     const msg = JSON.stringify(frame);
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(msg);
@@ -171,6 +176,7 @@ export class CadenzaSocket {
   sendWhenOpen(frame: ClientFrame): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false;
     try {
+      frame = this.handlers?.preparePrompt?.(frame) ?? frame;
       this.ws.send(JSON.stringify(frame));
       recordDiagnostic("frame.sent", frame);
       return true;
@@ -190,9 +196,9 @@ export class CadenzaSocket {
     images?: InlineImage[];
     baseRevision?: number;
     activeLedgerIds?: string[];
-  }): string {
+  }): string | undefined {
     const messageId = newMessageId();
-    this.send({
+    const sent = this.sendWhenOpen({
       type: "user.prompt",
       message_id: messageId,
       prompt: args.prompt,
@@ -202,7 +208,7 @@ export class CadenzaSocket {
       ...(args.images?.length ? { images: args.images } : {}),
       ...(args.activeLedgerIds ? { active_ledger_ids: args.activeLedgerIds } : {}),
     });
-    return messageId;
+    return sent ? messageId : undefined;
   }
 
   probe(point: Vec3): string {

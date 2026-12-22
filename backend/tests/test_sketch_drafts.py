@@ -6,12 +6,12 @@ from typing import Literal
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend import sketch_drafts
-from cadenza_backend.agents.model_client import ModelClient
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.geometry_jobs import build_design
-from cadenza_backend.design import accept_design
-from cadenza_backend.session import Session, LedgerStore
+from cadenza_backend.sketch import sketch_drafts
+from cadenza_backend.agents.runtime.model_client import ModelClient
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.geometry_gateway.geometry_jobs import build_design
+from cadenza_backend.design.design import accept_design
+from cadenza_backend.state.session import Session, LedgerStore
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.ledger import Ledger
 from cadenza_contracts.messages import PreviewDecision, parse_client_message
@@ -120,7 +120,7 @@ def test_relationship_limits_rebinding_and_alias_lifetime():
 
 
 def test_margin_relationships_real_build_rotated_plane_and_persistence(tmp_path):
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from cadenza_contracts.project import ProjectDocument
     session = Session()
     start(session)
@@ -307,7 +307,7 @@ def test_invalid_finish_and_failed_build_preserve_accepted_artifacts(monkeypatch
     with pytest.raises(CadenzaError): action(session, "finish")
     update(session, {"op": "set_dimension", "constraint_id": "con_diameter", "value": 30})
     async def fail(*args):
-        from cadenza_backend.geometry_bridge import BuildOutcome
+        from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
         return BuildOutcome(ok=False, detail="Injected kernel failure", stub=False)
     monkeypatch.setattr(sketch_drafts, "build_design", fail)
     with pytest.raises(CadenzaError, match="Injected kernel failure"): action(session, "finish")
@@ -363,8 +363,8 @@ def test_review_invalidation_cannot_commit(invalidate):
 def test_websocket_guards_save_reconnect_and_stale_revision(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     from cadenza_backend import app as transport
-    from cadenza_backend.projects import ProjectRepository
-    from cadenza_backend.session import registry
+    from cadenza_backend.state.projects import ProjectRepository
+    from cadenza_backend.state.session import registry
     monkeypatch.setattr(transport, "projects", ProjectRepository(tmp_path / "draft.sqlite3"))
     session = plate()
     registry.register(session)

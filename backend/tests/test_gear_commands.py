@@ -6,11 +6,11 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from cadenza_backend.design_commands import compile_command, handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.edit_preview import decide_preview
-from cadenza_backend.part_commands import create_part, prompt_part
-from cadenza_backend.session import Session, LedgerStore
+from cadenza_backend.design.design_commands import compile_command, handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.edit_preview import decide_preview
+from cadenza_backend.parts.part_commands import create_part, prompt_part
+from cadenza_backend.state.session import Session, LedgerStore
 from cadenza_contracts.design_commands import DesignCommand
 from cadenza_contracts.errors import CadenzaError
 from cadenza_contracts.gear_authoring import GearSettings
@@ -154,7 +154,7 @@ def test_independent_revolve_creation_uses_v2_and_keeps_profile():
 
 
 def test_make_independent_then_edit_preserves_other_gear_occurrence():
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.assembly_commands import AssemblyCommand
     session = session_for()
     doc = apply_patch(session.store.ledger, compile_command(session, command(session, [add()])))

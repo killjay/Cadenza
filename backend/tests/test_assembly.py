@@ -3,7 +3,7 @@ from cadenza_contracts.ledger import (
     Ledger, Assembly, Part, Component, Joint, BoxFeature, BoxParameters,
     TargetRef, Placement
 )
-from cadenza_backend.geometry_bridge import build
+from cadenza_backend.geometry_gateway.geometry_bridge import build
 from cadenza_backend.contracts_bridge import ErrorCode
 
 def test_valid_assembly():

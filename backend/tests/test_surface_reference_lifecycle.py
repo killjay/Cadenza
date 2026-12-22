@@ -3,13 +3,14 @@ import asyncio
 from fastapi.testclient import TestClient
 import pytest
 
-from cadenza_backend import app as transport, geometry_jobs as jobs
-from cadenza_backend.design import accept_design
-from cadenza_backend.projects import ProjectRepository
-from cadenza_backend.session import LedgerStore, Session, registry
+from cadenza_backend import app as transport
+from cadenza_backend.geometry_gateway import geometry_jobs as jobs
+from cadenza_backend.design.design import accept_design
+from cadenza_backend.state.projects import ProjectRepository
+from cadenza_backend.state.session import LedgerStore, Session, registry
 from cadenza_backend.tools.probe import GeometryProbeTool, ProbeQuery
-from cadenza_backend.agents.model_client import ModelClient
-from cadenza_backend.orchestrator import handle_prompt
+from cadenza_backend.agents.runtime.model_client import ModelClient
+from cadenza_backend.orchestration.orchestrator import handle_prompt
 from cadenza_backend.wire import Target
 from cadenza_contracts.patch import PatchOp
 

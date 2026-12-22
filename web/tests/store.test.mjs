@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { create } from "zustand";
 import { loadModule, deferred } from "./load-module.mjs";
 
@@ -24,7 +25,7 @@ async function setup(occtOverrides = {}, globals = {}) {
   }, { window, ...globals });
   const ready = (revision = 0) => store.getState().onFrame({ type: "session.ready", session_id: "ses_test", revision,
     can_undo: revision > 0, store: { part: { revision, features: [] } }, agents_available: true });
-  return { store, ready, events, prompts, calls, window, connection: state => handlers.onState(state) };
+  return { store, ready, events, prompts, calls, window, socket, connection: state => handlers.onState(state) };
 }
 
 const emptyDraft = { id: "draft_test", base_revision: 0, revision: 0, ledger_id: "part", profile_id: "feat_draft",
@@ -49,6 +50,44 @@ function multipartResponse(s, result, changes = {}) {
 }
 const reviewed = { kind: "ready", plan: { target: { mode: "initialize", name: "Fixture" }, sources: [], instances: [] }, summary: "Fixture", description: "Fixture", assumptions: [], limitations: [] };
 
+test("Assistant retries the owned question and opens Plan with its original brief", async () => {
+  const s = await setup(), state = s.store.getState; s.ready();
+  s.store.setState({ unifiedChat: true, capabilities: {}, partCapabilities: { version: 1 }, connection: "open",
+    chatContext: { enabled: true, topicId: "topic", started: false, scope: null, requestId: null, response: null, prompt: "" } });
+  const frame = { type: "user.prompt", message_id: "start", base_revision: 0, prompt: "Build a fixture" };
+  state().prepareConversation(frame);
+  const q = { type: "conversation.state", message_id: "start", session_id: "ses_test", topic_id: "topic",
+    revision: 0, reply_to: "start", question: "Height?", choices: [] };
+  state().onFrame(q);
+  state().prepareConversation({ ...frame, message_id: "bad", prompt: "wrong" });
+  state().onFrame({ ...q, message_id: "bad" });
+  assert.equal(state().conversation.filter(row => row.clarification).length, 1);
+  const answer = state().prepareConversation({ ...frame, message_id: "retry", prompt: "30 mm" });
+  assert.equal(answer.conversation.reply_to, "start");
+  state().onFrame({ type: "design.multipart.planning.status", phase: "thinking", assistant_mode: "initialize", message_id: "retry" });
+  assert.equal(state().multipart.brief, frame.prompt);
+});
+
+test("Assistant opens the reviewed plan without sending a duplicate prompt", async () => {
+  const s = await setup();
+  const state = s.store.getState;
+  state().connect(); s.connection("open"); s.ready();
+  const brief = "Build a static single-cylinder engine demonstrator";
+  s.store.setState({ primaryLedgerId: "part", chatContext: { ...state().chatContext, requestId: "assistant", prompt: brief } });
+  const status = { type: "design.multipart.planning.status", phase: "thinking", assistant_mode: "initialize" };
+  state().onFrame({ ...status, message_id: "old" });
+  assert.equal(state().multipart.active, false);
+  state().onFrame({ ...status, message_id: "assistant" });
+  assert.equal(state().multipart.brief, brief);
+  assert.equal(state().multipart.request.id, "assistant");
+  assert.equal(s.calls.some(frame => frame?.type === "design.multipart.prompt"), false);
+  multipartResponse(s, { ...reviewed, fixed_geometry: true, can_refine: true });
+  assert.equal(state().multipart.phase, "ready");
+  assert.equal(state().promptMultipart("Make the stroke 30 mm"), true);
+  assert.equal(s.calls.at(-1).reply_to, "reviewed");
+  assert.equal(s.calls.at(-1).prompt, "Make the stroke 30 mm");
+});
+
 test("multipart discovery, clarification and ready plans correlate without generic prompt fallback", async () => {
   const s = await multipartSetup(); const state = () => s.store.getState();
   assert.equal(state().promptMultipart("Create fixture"), true);
@@ -69,6 +108,23 @@ test("multipart discovery, clarification and ready plans correlate without gener
   assert.equal(state().multipart.phase, "ready"); assert.equal(state().multipart.error, null);
 });
 
+test("only the generating plan can return a collision and authorize one movement", async () => {
+  const s = await multipartSetup(); const state = () => s.store.getState();
+  state().promptMultipart("Fixture"); multipartResponse(s, reviewed);
+  state().decideMultipart("generate");
+  assert.equal(s.calls.at(-1).fit, undefined);
+  const conflict = { question: "Which placement can move?", instances: ["a", "b"], volume_mm3: 2 };
+  multipartResponse(s, { ...reviewed, conflict }, { revised_from: "foreign" });
+  assert.equal(state().busy, true);
+  multipartResponse(s, { ...reviewed, conflict }, { revised_from: "reviewed", plan_id: "retry" });
+  assert.equal(state().busy, false);
+  assert.equal(state().multipart.response.result.conflict.question, conflict.question);
+  const fit = { lower: "a", upper: "b", axis: "Z", movable: "b" };
+  state().decideMultipart("generate", fit);
+  assert.equal(s.calls.at(-1).plan_id, "retry");
+  assert.equal(s.calls.at(-1).fit.movable, "b");
+});
+
 test("multipart revision failure retains reviewed token; only matching new token can replace it", async () => {
   const s = await multipartSetup(); const state = () => s.store.getState();
   state().promptMultipart("Fixture"); multipartResponse(s, reviewed);
@@ -85,6 +141,23 @@ test("multipart revision failure retains reviewed token; only matching new token
   state().onFrame({ type: "design.multipart.status", message_id: build, phase: "cancelled" });
   assert.equal(state().busy, false); assert.equal(state().multipart.response, null);
   const before = s.calls.length; state().decideMultipart("generate"); assert.equal(s.calls.length, before);
+});
+
+test("long multipart clarification is retained and answered through its owned plan", async () => {
+  const s = await multipartSetup(), state = () => s.store.getState();
+  const brief = "Create a geared mechanism", question = "Which dimensions and placements? ".repeat(25);
+  assert.ok(question.length > 500 && question.length <= 1000);
+  state().promptMultipart(brief);
+  multipartResponse(s, { kind: "clarification", question });
+  assert.equal(state().multipart.response.result.question, question);
+  assert.equal(state().multipart.brief, brief);
+  assert.equal(state().multipart.phase, "clarification");
+  assert.equal(state().promptMultipart("Use the supplied gear and shaft dimensions."), true);
+  assert.equal(s.calls.at(-1).reply_to, "reviewed");
+  assert.equal(s.calls.at(-1).prompt, "Use the supplied gear and shaft dimensions.");
+  assert.equal(state().multipart.response.result.question, question);
+  assert.equal(s.calls.some(c => c.type === "design.multipart.plan.decision"), false);
+  assert.equal(s.prompts.length, 0);
 });
 
 test("disconnect and accepted edits invalidate multipart tokens; old errors cannot clear unrelated busy state", async () => {
@@ -726,6 +799,36 @@ async function promptSetup() {
   return s;
 }
 
+test("active source accepts chat without Properties and recovers after rejection", async () => {
+  const s = await promptSetup();
+  s.store.setState({ selectedSourceId: "part", sourceChatAvailable: true, unifiedChat: true, partCapabilities: { version: 1 } });
+  s.store.getState().submitComposer("Make the plate 12 mm thick");
+  const frame = s.calls.find(f => f.type === "design.prompt");
+  assert.equal(frame.source_chat, true); assert.equal(frame.ledger_id, "part");
+  assert.equal(frame.feature_id, null); assert.equal(s.store.getState().featurePromptTarget, null);
+  s.store.getState().onFrame({ type: "error", message_id: frame.message_id, code: "AGENT_INVALID_OUTPUT",
+    message: "The response could not be validated. Retry your request.", detail: "unsupported.reason: string_too_long" });
+  s.store.getState().onFrame({ type: "agent.status", message_id: frame.message_id, phase: "done" });
+  assert.equal(s.store.getState().busy, false);
+  const error = s.store.getState().conversation.find(c => c.kind === "error");
+  assert.equal(error.error.requestId, frame.message_id);
+  assert.equal(error.error.detail, "unsupported.reason: string_too_long");
+  s.store.getState().submitComposer("Set thickness to 12 mm");
+  assert.equal(s.calls.filter(f => f.type === "design.prompt").length, 2);
+});
+
+test("source chat keeps explicit feature selection and waits for creation discovery", async () => {
+  const s = await promptSetup();
+  s.store.setState({ selectedSourceId: "part", sourceChatAvailable: true, unifiedChat: true, partCapabilities: null });
+  s.store.getState().submitComposer("Create a separate Cap");
+  assert.equal(s.calls.filter(f => f.type === "design.prompt").length, 0);
+  s.store.setState({ partCapabilities: { version: 1 } });
+  s.store.getState().startFeaturePrompt("part", commandLedger.features[0].id);
+  s.store.getState().submitComposer("Set height to 12 mm");
+  const frame = s.calls.find(f => f.type === "design.prompt");
+  assert.equal(frame.source_chat, undefined); assert.equal(frame.feature_id, commandLedger.features[0].id);
+});
+
 async function partSetup(globals = {}) {
   const s = await setup({}, globals); s.store.getState().connect(); s.connection("open"); s.ready();
   s.store.setState({ partCapabilities: { version: 1, source_view: true }, primaryLedgerId: "root",
@@ -801,6 +904,30 @@ for (const cause of ["revision", "path", "session", "disconnect", "source", "loc
   s.store.getState().submitComposer("Edit height");
   assert.equal(s.prompts.length, 0); assert.equal(s.calls.filter(c => c.type === "design.prompt").length, 0);
   assert.equal(s.store.getState().featurePromptBlocked, true);
+});
+
+test("source chat after Apply gets fresh shared consent without a stale pinned edit", async () => {
+  const s = await scopeSetup(), get = s.store.getState;
+  s.store.setState({ featurePromptTarget: null, sourceChatAvailable: true, unifiedChat: true });
+  get().confirmSharedSource(true);
+  assert.equal(get().featurePromptTarget.sharedConfirmed, true);
+  get().onFrame({ type: "ledger.updated", revision: get().sessionRevision + 1, store: get().ledgers, can_undo: true });
+  assert.equal(get().featurePromptTarget, null);
+  assert.equal(get().featurePromptBlocked, false);
+});
+
+test("source chat keeps a current question but drops it on occurrence change", async () => {
+  const s = await scopeSetup(), get = s.store.getState;
+  get().confirmSharedSource(true);
+  s.store.setState({ chatContext: { ...get().chatContext, started: true, enabled: true, topicId: "left",
+    response: { question: "Which hole?", reply_to: "q", revision: get().sessionRevision } } });
+  get().confirmSharedSource(true);
+  assert.equal(get().chatContext.response.reply_to, "q");
+  get().selectSource("part", false, ["comp_right"]);
+  assert.equal(get().chatContext.response, null);
+  assert.notEqual(get().chatContext.topicId, "left");
+  assert.equal(get().featurePromptTarget, null);
+  assert.equal(get().answerClarification("q", null, "Mounting hole"), false);
 });
 
 test("Revise keeps the source target but requires shared scope confirmation again", async () => {
@@ -1039,6 +1166,53 @@ test("accepted revisions keep source actions blocked until refreshed source arti
   assert.equal(s.store.getState().sourceRequest.ledgerId, "part");
 });
 
+test("new-part answer retains specification and question without exposing composed context in chat", async () => {
+  const s = await partSetup(), state = () => s.store.getState();
+  state().startPartPrompt("Support");
+  state().submitPartPrompt("Create a plate 80 by 40 mm with a 6 mm hole");
+  const id = state().partRequest;
+  state().onFrame({ type: "agent.message", message_id: id, text: "What thickness, and is the hole through?", needs_clarification: true });
+  state().onFrame({ type: "agent.status", message_id: id, phase: "done" });
+  assert.equal(state().submitPartPrompt("8 mm thick; through hole"), true);
+  const request = s.calls.filter(c => c.type === "design.part.prompt").at(-1);
+  assert.match(request.prompt, /Create a plate 80 by 40 mm/);
+  assert.match(request.prompt, /What thickness, and is the hole through/);
+  assert.match(request.prompt, /8 mm thick; through hole/);
+  assert.equal(state().conversation.at(-1).text, "New part Support: 8 mm thick; through hole");
+  const latest = state().partRequest;
+  state().onFrame({ type: "agent.message", message_id: id, text: "stale question", needs_clarification: true });
+  assert.equal(state().partPromptContext.requestId, latest);
+  assert.equal(state().partPromptContext.question, null);
+});
+
+test("new-part clarification cannot cross cancellation, targets, revisions or disconnects", async () => {
+  for (const reset of [s => s.store.getState().startPartPrompt(null), s => s.store.getState().startPartPrompt("Other"),
+    s => s.connection("closed"), s => s.ready(1),
+    s => s.store.getState().onFrame({ type: "ledger.updated", revision: 1, store: s.store.getState().ledgers, can_undo: true })]) {
+    const s = await partSetup(), state = () => s.store.getState();
+    state().startPartPrompt("Support"); state().submitPartPrompt("Create support");
+    const id = state().partRequest;
+    state().onFrame({ type: "agent.message", message_id: id, text: "What thickness?", needs_clarification: true });
+    state().onFrame({ type: "agent.status", message_id: id, phase: "done" });
+    reset(s);
+    assert.equal(state().partPromptContext, null);
+  }
+});
+
+test("new-part clarification enforces total prompt length before sending", async () => {
+  const s = await partSetup(), state = () => s.store.getState();
+  state().startPartPrompt("Support"); state().submitPartPrompt("Create support");
+  const id = state().partRequest;
+  state().onFrame({ type: "agent.message", message_id: id, text: "What thickness?", needs_clarification: true });
+  state().onFrame({ type: "agent.status", message_id: id, phase: "done" });
+  const sent = s.calls.filter(c => c.type === "design.part.prompt").length;
+  s.store.setState({ limits: { ...state().limits, max_prompt_chars: 70 } });
+  assert.equal(state().submitPartPrompt("8 mm"), false);
+  assert.equal(s.calls.filter(c => c.type === "design.part.prompt").length, sent);
+  assert.equal(state().busy, false);
+  assert.match(state().conversation.at(-1).text, /shorter|shorten/i);
+});
+
 test("new-part clarification preserves input and Revise preserves creation mode in source view", async () => {
   const s = await partSetup();
   s.store.getState().startPartPrompt("Support");
@@ -1052,6 +1226,37 @@ test("new-part clarification preserves input and Revise preserves creation mode 
   s.store.getState().onFrame({ type: "design.preview_closed", preview_id: "p", message_id: "closed" });
   assert.equal(s.store.getState().newPartName, "Support");
   assert.equal(s.calls.filter(c => c.type === "design.part.prompt").length, 1);
+});
+
+test("new-part replies retain current images and stop after four turns", async () => {
+  const s = await partSetup(), state = () => s.store.getState();
+  const image = { media_type: "image/png", data: "synthetic", previewUrl: "blob:example", name: "drawing.png" };
+  state().startPartPrompt("Support"); s.store.setState({ attachments: [image] });
+  for (let i=0; i<4; i++) {
+    assert.equal(state().submitPartPrompt(i ? "8 mm" : "Create support from the drawing"), true);
+    const request = s.calls.filter(c => c.type === "design.part.prompt").at(-1);
+    assert.equal(request.images.length, i<2 ? 1 : 0);
+    const id = state().partRequest;
+    state().onFrame({ type: "agent.message", message_id: id, text: "Which dimension?", needs_clarification: true });
+    state().onFrame({ type: "agent.status", message_id: id, phase: "done" });
+    if (i===1) s.store.setState({ attachments: [] }); // Explicit removal must not resurrect the original image.
+  }
+  assert.equal(state().submitPartPrompt("8 mm"), false);
+  assert.equal(s.calls.filter(c => c.type === "design.part.prompt").length, 4);
+});
+
+test("stale clarification version is rejected and request errors clear context", async () => {
+  const s = await partSetup(), state = () => s.store.getState();
+  state().startPartPrompt("Support"); state().submitPartPrompt("Create support");
+  let id = state().partRequest;
+  state().onFrame({ type: "agent.message", message_id: id, text: "Which dimension?", needs_clarification: true });
+  state().onFrame({ type: "agent.status", message_id: id, phase: "done" });
+  s.store.setState({ sessionRevision: 2 });
+  assert.equal(state().submitPartPrompt("8 mm"), false);
+  assert.equal(state().partPromptContext, null);
+  state().startPartPrompt("Other"); state().submitPartPrompt("Create a different part"); id=state().partRequest;
+  state().onFrame({ type: "error", message_id: id, code: "AGENT_TIMEOUT", message: "Timed out" });
+  assert.equal(state().partPromptContext, null);
 });
 
 function patternResponse(s) {
@@ -1539,6 +1744,25 @@ test("HTTP check failures are visible and stale models cannot become edit target
 const previewFrame = { type: "design.preview", message_id: "msg_preview", preview_id: "candidate_a", base_revision: 4,
   summary: "Height 40 mm", prompt: "Make this plate 40 mm thick", changes: [], checks: [], assumptions: [],
   glb_url: "/preview.glb", step_url: null, empty: false };
+
+test("saved engine intent updates only with the accepted preview revision", async () => {
+  const s = await setup({}, { fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }) });
+  surfaceReady(s);
+  const state = s.store.getState;
+  const original = state().ledgers.part;
+  const engine_recipe = { version: 1, dimensions: { piston_diameter: 40, stroke: 24,
+    piston_origin: "default", stroke_origin: "default" }, bindings: {} };
+  s.store.setState({ ledgers: { part: { ...original, engine_recipe } } });
+  const update = { ...engine_recipe, dimensions: { ...engine_recipe.dimensions, stroke: 30, stroke_origin: "user" } };
+  await state().loadPreview({ ...previewFrame, summary: "Change engine stroke from 24 to 30 mm.",
+    changes: [{ ledger_id: "part", path: "/engine_recipe/dimensions/stroke", before: 24, after: 30 }] });
+  assert.equal(state().ledgers.part.engine_recipe.dimensions.stroke, 24);
+  state().decidePreview("apply");
+  assert.equal(s.calls.at(-1).preview_id, "candidate_a");
+  state().onFrame({ type: "ledger.updated", revision: 5, can_undo: true,
+    store: { part: { ...original, revision: 5, engine_recipe: update } } });
+  assert.equal(state().ledgers.part.engine_recipe.dimensions.stroke, 30);
+});
 
 test("preview is separate from accepted state, blocks edits and applies exact identity", async () => {
   const s = await setup({}, { fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }) });
@@ -2193,4 +2417,188 @@ test("cancel and disconnect cannot retain pending independent Apply navigation",
   s.store.getState().decidePreview("cancel"); assert.equal(s.store.getState().independenceApply,null);
   s.store.getState().connect(); s.connection("closed");
   assert.equal(s.store.getState().independenceDraft,null);assert.equal(s.store.getState().independentResult,null);
+});
+
+
+test("owned conversation replies correlate by request, topic, scope and revision", async () => {
+  const s = await setup(), state = () => s.store.getState();
+  s.ready();
+  s.store.setState({ connection: "open", chatContext: { enabled: true, topicId: "topic_test", started: false, scope: null, requestId: null, response: null, prompt: "" } });
+  const original = { type: "user.prompt", message_id: "msg_first", base_revision: 0, prompt: "Add screws and matching holes", targets: [], active_ledger_ids: [] };
+  const first = state().prepareConversation(original);
+  assert.equal(first.conversation.new_topic, true);
+  const response = { type: "conversation.state", message_id: "msg_first", session_id: "ses_test", topic_id: "topic_test", revision: 0, reply_to: "msg_first", question: "A or B?", goal: "Add screws", pending: ["Screws"], handoff_name: null };
+  state().onFrame({ ...response, topic_id: "another" });
+  assert.equal(state().chatContext.response, null);
+  state().onFrame(response);
+  const reply = state().prepareConversation({ ...original, message_id: "msg_second", prompt: "A" });
+  assert.equal(reply.prompt, "A");
+  assert.equal(reply.conversation.reply_to, "msg_first");
+  assert.equal(reply.conversation.new_topic, false);
+  state().onFrame(response); // stale first response must not replace the current turn
+  assert.equal(state().chatContext.response, null);
+  state().onFrame({ ...response, message_id: "msg_second", reply_to: "msg_second" });
+  const other = state().prepareConversation({ ...original, message_id: "msg_third", targets: [{ point: [1,2,3] }] });
+  assert.equal(other.conversation.reply_to, "msg_second"); // backend rejects the changed target; do not silently reinterpret A
+  state().newChatTopic();
+  assert.notEqual(state().chatContext.topicId, "topic_test");
+  assert.equal(state().chatContext.started, false);
+  assert.equal(state().sessionRevision, 0);
+});
+
+test("conversation new-part mode sends answer only and accepts state after done", async () => {
+  const s = await partSetup(), state = () => s.store.getState();
+  s.store.setState({ chatContext: { enabled: true, topicId: "topic_test", started: false, scope: null, requestId: null, response: null, prompt: "" } });
+  state().startPartPrompt("MotorFlange");
+  state().submitPartPrompt("Create a circular plate");
+  const frame = s.calls.filter(c => c.type === "design.part.prompt").at(-1);
+  state().prepareConversation(frame); // fake transport: exercise the hook explicitly
+  state().onFrame({ type: "agent.status", message_id: frame.message_id, phase: "done" });
+  state().onFrame({ type: "conversation.state", message_id: frame.message_id, session_id: state().sessionId, topic_id: "topic_test", revision: state().sessionRevision, reply_to: frame.message_id, question: "Diameter?", goal: "Flange", pending: ["Create source"], handoff_name: null });
+  assert.equal(state().chatContext.response.question, "Diameter?");
+  assert.equal(state().partPromptContext, null);
+  state().submitPartPrompt("100 mm");
+  const answer = s.calls.filter(c => c.type === "design.part.prompt").at(-1);
+  assert.equal(answer.prompt, "100 mm");
+  assert.equal(state().prepareConversation(answer).conversation.reply_to, frame.message_id);
+});
+
+test("separate-source handoff prefills name and request without generating or applying", async () => {
+  const s = await partSetup(), state = () => s.store.getState();
+  const text = "Create a separate part named MotorFlange, diameter 100 mm";
+  s.store.setState({ chatContext: { enabled: true, topicId: "topic_test", started: true, scope: "general", requestId: "msg_1", prompt: text, response: { handoff_name: "MotorFlange" } } });
+  const before = s.calls.length;
+  state().usePartHandoff();
+  assert.equal(state().newPartName, "MotorFlange");
+  assert.equal(s.events.at(-1).detail, text);
+  assert.equal(s.calls.length, before);
+  assert.equal(state().preview, null);
+});
+
+
+test("simplified geometry consent is explicit and only accompanies a matching reply", async () => {
+  const s = await setup(), state = () => s.store.getState();
+  s.ready();
+  const frame = { type: "user.prompt", message_id: "msg_1", prompt: "Thread the hole", base_revision: 0, targets: [] };
+  s.store.setState({ connection: "open", chatContext: { enabled: true, topicId: "topic_test", started: false, scope: null, requestId: null, response: null, prompt: "" } });
+  assert.equal(state().prepareConversation(frame).conversation.simplified_threads, false);
+  state().onFrame({ type: "conversation.state", message_id: "msg_1", session_id: "ses_test", topic_id: "topic_test", revision: 0, reply_to: "msg_1", question: "Use simplified geometry?", goal: "Threaded part", pending: [], simplification_available: true, handoff_name: null });
+  assert.equal(state().chatSimplifiedThreads, false);
+  state().setChatSimplifiedThreads(true);
+  const next = state().prepareConversation({ ...frame, message_id: "msg_2", prompt: "Yes, smooth fasteners" });
+  assert.equal(next.conversation.simplified_threads, true);
+  assert.equal(state().chatSimplifiedThreads, false);
+  state().newChatTopic();
+  const fresh = state().prepareConversation({ ...frame, message_id: "msg_3" });
+  assert.equal(fresh.conversation.simplified_threads, false);
+});
+
+for (const stateFirst of [false, true]) test(`inline question correlates once with state-first=${stateFirst}`, async () => {
+  const s = await setup(), state = () => s.store.getState(); s.ready();
+  s.store.setState({ unifiedChat: true, capabilities: {}, partCapabilities: { version: 1 }, connection: "open", chatContext: { enabled: true, topicId: "topic_test", started: false, scope: null, requestId: null, response: null, prompt: "" } });
+  const initial = { type: "user.prompt", message_id: "msg_1", base_revision: 0, prompt: "Create a separate flange", targets: [], active_ledger_ids: [] };
+  assert.equal(state().prepareConversation(initial).conversation.version, 2);
+  const question = { type: "conversation.state", message_id: "msg_1", session_id: "ses_test", topic_id: "topic_test", revision: 0,
+    reply_to: "msg_1", question: "10 or 20 mm thick?", goal: "Flange", pending: [], handoff_name: null,
+    choices: [{ id: "thin", label: "10 mm", answer: "Make the flange 10 mm thick." }] };
+  const message = { type: "agent.message", message_id: "msg_1", text: question.question, needs_clarification: true };
+  for (const frame of stateFirst ? [question, message] : [message, question]) state().onFrame(frame);
+  assert.equal(state().conversation.filter(i => i.kind === "assistant").length, 1);
+  assert.equal(state().conversation.at(-1).clarification.choices[0].id, "thin");
+  s.socket.sendPrompt = ({ prompt }) => {
+    s.calls.push(state().prepareConversation({ ...initial, message_id: "msg_2", prompt }));
+    return "msg_2";
+  };
+  assert.equal(state().answerClarification("foreign", "thin", ""), false);
+  assert.equal(state().answerClarification("msg_1", "unknown", ""), false);
+  assert.equal(state().answerClarification("msg_1", null, "  "), false);
+  assert.equal(state().answerClarification("msg_1", "thin", "untrusted text"), true);
+  assert.equal(s.calls.at(-1).conversation.choice_id, "thin");
+  assert.equal(s.calls.at(-1).conversation.reply_to, "msg_1");
+  assert.equal(s.calls.at(-1).prompt, question.choices[0].answer);
+  assert.equal(state().answerClarification("msg_1", "thin", ""), false);
+  assert.equal(state().conversation.filter(i => i.kind === "user").length, 1);
+  assert.equal(state().preview, null);
+});
+
+test("custom clarification preserves pending question on send failure and never grants simplification", async () => {
+  const s = await setup(), state = () => s.store.getState(); s.ready();
+  const q = { message_id: "q", reply_to: "q", revision: 0, question: "Thickness?", choices: [], simplification_available: true };
+  s.store.setState({ unifiedChat: true, capabilities: {}, partCapabilities: { version: 1 }, connection: "open", chatContext: { enabled: true, topicId: "topic_test", started: true, scope: null, requestId: "q", response: q, prompt: "Full flange dimensions" } });
+  s.socket.sendPrompt = ({ prompt }) => {
+    const frame = state().prepareConversation({ type: "user.prompt", message_id: "answer", prompt, targets: [], active_ledger_ids: [] });
+    assert.equal(frame.conversation.choice_id, null);
+    assert.equal(frame.conversation.simplified_threads, false);
+    return undefined;
+  };
+  assert.equal(state().answerClarification("q", null, "Actually 12 mm"), false);
+  assert.equal(state().chatContext.response, q);
+  assert.equal(state().conversation.length, 0);
+  s.store.setState({ sessionRevision: 1 });
+  assert.equal(state().answerClarification("q", null, "12 mm"), false);
+});
+
+for (const token of [undefined, "ab".repeat(16)]) test(`through-bolt answer opens a prefilled mounting plan (typed=${!!token})`, async () => {
+  const s = await setup(), state = () => s.store.getState(); s.ready();
+  const prompt = "Add threaded bolts and nuts to all four MotorFlange mounting holes.";
+  s.store.setState({
+    connection: "open", primaryLedgerId: "part", selectedSourceId: "flange",
+    unifiedChat: true, capabilities: {}, partCapabilities: { version: 1 },
+    ledgers: {
+      part: { project_id: "part", features: [] },
+      flange: { project_id: "flange", metadata: { name: "MotorFlange" }, features: [
+        { id: "feat_hole", kind: "hole", parameters: { through: true } },
+        { id: "feat_circle", kind: "circular_pattern", parameters: { target_feature: "feat_hole" } },
+      ] },
+    },
+    chatContext: { enabled: true, topicId: "topic_test", started: false, scope: null,
+      requestId: null, response: null, prompt: "" },
+  });
+  state().prepareConversation({ type: "design.prompt", scope: "source", source_chat: true,
+    ledger_id: "flange", feature_id: null, base_revision: 0, message_id: "preview_1", prompt, images: [] });
+  state().onFrame({ type: "conversation.state", message_id: "preview_1", session_id: "ses_test",
+    topic_id: "topic_test", revision: 0, reply_to: "preview_1", question: "Through-bolts or tapped flange?",
+    goal: "Mount MotorFlange", pending: [], handoff_name: null, mounting_handoff: token,
+    choices: [{ id: "bolt_nut", label: "Through-bolts and nuts", answer: "Use through-bolts and nuts." }] });
+  assert.equal(state().answerClarification("other_request", "bolt_nut", ""), false);
+  assert.equal(state().answerClarification("preview_1", "bolt_nut", ""), true);
+  assert.equal(state().multipart.mode, "initialize");
+  assert.ok(state().multipart.brief.startsWith(prompt));
+  if (token) assert.equal(state().multipart.brief, prompt);
+  else {
+    assert.match(state().multipart.brief, /Selected source: "MotorFlange"/);
+    assert.match(state().multipart.brief, /Keep the flange holes as clearance holes/);
+  }
+  assert.equal(s.calls.at(-1).type, "design.multipart.prompt.capabilities");
+  assert.equal(state().chatContext.response, null);
+  assert.equal(state().preview, null);
+  state().onFrame({ type: "design.multipart.prompt.capabilities", message_id: state().multipart.discovery,
+    primary_ledger_id: "part", base_revision: 0, available: true });
+  assert.equal(state().promptMultipart(state().multipart.brief), true);
+  assert.equal(s.calls.at(-1).type, "design.multipart.prompt");
+  assert.ok(s.calls.at(-1).prompt.startsWith(prompt));
+  assert.equal(s.calls.at(-1).mounting_handoff, token);
+});
+
+for (const late of ["part", "gear", "pattern"]) test(`unified creation waits for ${late} discovery without silently downgrading`, async () => {
+  const fixture = JSON.parse(await readFile(new URL("../../backend/tests/fixtures/provider_replays/conversation_flange_live.json", import.meta.url), "utf8"));
+  const s = await setup(), state = () => s.store.getState();
+  state().connect(); s.connection("open");
+  state().onFrame({ type: "session.ready", session_id: "ses_test", revision: 0, primary_ledger_id: "part",
+    store: { part: { revision: 0, features: [], metadata: { name: "Untitled" } } }, agents_available: true, conversation_version: 1, unified_chat: true });
+  const response = (kind, id) => state().onFrame({ ...fixture.capabilities[kind], message_id: id, session_id: "ses_test" });
+  response("design.capabilities", state().capabilityRequest);
+  for (const name of ["part", "gear", "pattern"].filter(name => name !== late)) response(`design.${name}.capabilities`, state()[`${name}Discovery`]);
+  const frame = { type: "user.prompt", message_id: "flange", prompt: fixture.prompt, targets: [], active_ledger_ids: ["part"], base_revision: 0 };
+  const context = state().chatContext;
+  state().submitComposer(fixture.prompt);
+  assert.equal(s.prompts.length, 0);
+  assert.equal(state().busy, false);
+  assert.equal(state().chatContext, context);
+  assert.throws(() => state().prepareConversation(frame), /capabilities are not ready/);
+  response(`design.${late}.capabilities`, state()[`${late}Discovery`]);
+  const sent = state().prepareConversation(frame);
+  assert.equal(sent.conversation.part_creation_version, 3);
+  assert.equal(sent.prompt, fixture.prompt);
+  assert.equal(state().newPartName, null);
 });

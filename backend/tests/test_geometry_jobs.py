@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from cadenza_backend import geometry_jobs as jobs
+from cadenza_backend.geometry_gateway import geometry_jobs as jobs
 from cadenza_backend.app import app
 from cadenza_backend.contracts_bridge import ErrorCode
 from fastapi.testclient import TestClient
@@ -289,9 +289,9 @@ def test_worker_timings_cannot_overwrite_parent_diagnostics(timings, caplog):
 @pytest.mark.parametrize("fault", ["cleanup", "result_read"])
 def test_worker_failure_preserves_history_and_artifacts(monkeypatch, operation, fault):
     from cadenza_contracts.messages import decode_blob_frame
-    from cadenza_backend.session import registry
-    from cadenza_backend.design import accept_design
-    from cadenza_backend.geometry_bridge import BuildOutcome
+    from cadenza_backend.state.session import registry
+    from cadenza_backend.design.design import accept_design
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
     current = registry.create()
     async def discard(_):
         pass
@@ -436,9 +436,9 @@ def test_real_build_probe_and_inspection(plate_ledger, caplog):
 @pytest.mark.parametrize("startup", [False, True])
 def test_second_socket_ping_during_timed_out_undo(monkeypatch, startup):
     import threading
-    from cadenza_backend.session import registry
-    from cadenza_backend.design import accept_design
-    from cadenza_backend.geometry_bridge import BuildOutcome
+    from cadenza_backend.state.session import registry
+    from cadenza_backend.design.design import accept_design
+    from cadenza_backend.geometry_gateway.geometry_bridge import BuildOutcome
     current = registry.create()
     async def discard(_):
         pass

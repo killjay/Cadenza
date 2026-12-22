@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cadenza_backend import geometry_jobs as jobs
+from cadenza_backend.geometry_gateway import geometry_jobs as jobs
 from cadenza_backend.app import app
 from cadenza_contracts.ledger import Ledger
 

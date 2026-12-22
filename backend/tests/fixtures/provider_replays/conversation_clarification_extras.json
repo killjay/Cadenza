@@ -1,0 +1,91 @@
+{
+  "session_id": "ses_cf65b0272143",
+  "cases": [
+    {
+      "request_id": "b3_i19",
+      "prompt": "Inside the mounding hole add a screw that mounds perfectly into the mounding hole. Make sure to keep the length of the screw long and add a bolt to it. add threads in the screw as well as in the inside of the hole.",
+      "emit": {
+        "$PARAMETER_NAME": {
+          "response": {
+            "kind": "clarification",
+            "question": "Before I model anything: true helical threads cannot be created with the tools available here, so any screw, nut and tapped hole would have to be plain cylindrical stand-ins (smooth shank and a smooth hole) with no thread form. Also, hardware must be a separate part rather than fused into the MotorFlange plate.\n\nHow should the fastener work at the 6.5 mm mounting hole, and may I use simplified unthreaded shapes? Please also tell me the shank length you want (the plate is only 10 mm thick), since \"long\" is not a dimension I can safely guess.",
+            "choices_hint": null
+          },
+          "task": {
+            "goal": "MotorFlange plate (100 mm OD x 10 mm, centre 24 mm bore, 4x 6.5 mm holes on 35 mm radius) is already built. User now wants a fastener at the mounting hole: a long screw with a mating nut/bolt and threads in both screw and hole. Helical threads are unsupported and fastener hardware must be a separate part; awaiting decision on bolt-and-nut vs screw-into-part, acceptance of simplified unthreaded geometry, and the required shank length.",
+            "pending": [
+              "Confirm bolt+nut through hole vs screw threaded into plate",
+              "Confirm simplified unthreaded stand-in geometry is acceptable",
+              "Need screw shank length (plate is 10 mm thick)",
+              "Fastener must be a separate part, not fused to flange"
+            ],
+            "thread_mode": "physical",
+            "new_source_name": "",
+            "adds_components": false,
+            "edits_source": false,
+            "clarification_choices": [
+              {
+                "id": "bolt_nut",
+                "label": "Bolt through hole + nut underneath",
+                "answer": "Model a bolt passing through the 6.5 mm clearance hole with a nut underneath the plate, as a separate part; simplified unthreaded cylindrical shapes are acceptable and the mounting hole stays a plain 6.5 mm clearance hole."
+              },
+              {
+                "id": "screw_tapped",
+                "label": "Screw threaded into the plate",
+                "answer": "Model a screw that threads directly into the plate, as a separate part; simplified unthreaded cylindrical shapes are acceptable and the mounting hole is represented as a plain tap-drill sized hole without thread form."
+              },
+              {
+                "id": "no_simplified",
+                "label": "Do not use simplified stand-ins",
+                "answer": "Do not model any simplified unthreaded substitute. Leave the MotorFlange as it is until real threaded geometry can be produced."
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request_id": "b3_i22",
+      "prompt": "Inside the mounding hole add a screw that mounds perfectly into the mounding hole. Make sure to keep the length of the screw long and add a bolt to it. add threads in the screw as well as in the inside of the hole.",
+      "emit": {
+        "$PARAMETER_NAME": {
+          "response": {
+            "kind": "clarification",
+            "question": "Before I can model anything I need one decision. True helical threads cannot be produced here, so neither the screw nor the inside of the 6.5 mm mounting hole can be given a real thread form; the best I can offer is simplified smooth cylindrical stand-ins (plain shank, hex head/nut discs, plain hole). Also, fastener hardware must be built as its own separate part rather than fused into the MotorFlange plate. Which do you want: (A) a bolt passing through the 6.5 mm clearance hole with a nut underneath the plate, or (B) a screw that threads directly into the plate? And please confirm simplified unthreaded geometry is acceptable, plus the shank length you want in mm (the plate is 10 mm thick, so e.g. 30 mm leaves 20 mm protruding).",
+            "choices": []
+          },
+          "task": {
+            "goal": "MotorFlange plate (100 mm OD x 10 mm thick, 24 mm centre bore, 4x 6.5 mm holes on 35 mm radius) is built. User wants a long screw fitted in a mounting hole plus a mating bolt/nut, with threads in both screw and hole. Helical threads are unsupported and fastener hardware must be a separate part; still awaiting choice of bolt+nut vs screw-into-plate, explicit acceptance of simplified unthreaded stand-ins, and the required shank length in mm.",
+            "pending": [
+              "Confirm bolt+nut through hole vs screw threaded into plate",
+              "Confirm simplified unthreaded stand-in geometry is acceptable",
+              "Need screw shank length in mm (plate is 10 mm thick)",
+              "Fastener must be a separate part, not fused to flange"
+            ],
+            "thread_mode": "physical",
+            "new_source_name": "",
+            "adds_components": false,
+            "edits_source": false,
+            "clarification_choices": [
+              {
+                "id": "bolt_nut",
+                "label": "Bolt through hole + nut underneath",
+                "answer": "Model a bolt passing through the 6.5 mm clearance hole with a nut underneath the plate, as a separate part; simplified unthreaded cylindrical shapes are acceptable and the mounting hole stays a plain 6.5 mm clearance hole."
+              },
+              {
+                "id": "screw_tapped",
+                "label": "Screw threaded into the plate",
+                "answer": "Model a screw that threads directly into the plate, as a separate part; simplified unthreaded cylindrical shapes are acceptable and the mounting hole is represented as a plain tap-drill sized hole without thread form."
+              },
+              {
+                "id": "no_simplified",
+                "label": "Do not use simplified stand-ins",
+                "answer": "Do not model any simplified unthreaded substitute. Leave the MotorFlange as it is until real threaded geometry can be produced."
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -3,11 +3,11 @@ from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock
 import pytest
-from cadenza_backend.session import Session
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.design_commands import handle_design_command
-from cadenza_backend.design_prompts import handle_design_prompt
-from cadenza_backend.edge_modifiers import verify_general_modifier_preservation
+from cadenza_backend.state.session import Session
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.design.design_commands import handle_design_command
+from cadenza_backend.design.design_prompts import handle_design_prompt
+from cadenza_backend.design.edge_modifiers import verify_general_modifier_preservation
 from cadenza_contracts.ledger import Ledger, HollowFeature, ShellFeature
 from cadenza_contracts.messages import DesignPrompt
 from cadenza_contracts.errors import CadenzaError
@@ -28,7 +28,7 @@ def add(opening,thickness=2):
 
 
 def test_preview_history_persistence_export_and_upstream(tmp_path):
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     from build123d import import_step
     session,ledger,opening=setup(); before=session.snapshot()
     req=command(session,[add(opening)])
@@ -56,7 +56,7 @@ def test_preview_history_persistence_export_and_upstream(tmp_path):
 
 @pytest.mark.parametrize("failure",["oversize","missing","stale","cancelled","timeout"])
 def test_atomic_rejection(monkeypatch,failure):
-    from cadenza_backend import design_commands
+    from cadenza_backend.design import design_commands
     session,_,opening=setup();before=session.snapshot()
     if failure=="missing": opening["face"]["feature_id"]=opening["input_after_feature_id"]="feat_missing"
     req=command(session,[add(opening,100 if failure=="oversize" else 2)])
@@ -85,7 +85,7 @@ def test_suppression_restore_and_removal_dependencies():
 
 def test_targeted_ai_create_and_update_and_forged_selection(monkeypatch):
     import json
-    from cadenza_backend import design_prompts
+    from cadenza_backend.design import design_prompts
     session,ledger,opening=setup();client=AsyncMock()
     client.complete_json.return_value=dict(kind="proposal",description="Make 2 mm walls",thickness=2)
     req=DesignPrompt.model_validate(dict(message_id="ai",base_revision=0,ledger_id=ledger.project_id,scope="source",prompt="Hollow this opening with 2 mm walls",hollow_opening=opening))
@@ -121,7 +121,7 @@ def test_general_guard_blocks_new_or_changed_hollow_definitions(inline,legacy):
 
 
 def test_shared_consent_and_independent_copy(tmp_path):
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.assembly_commands import AssemblyCommand
     from cadenza_contracts.design_commands import DesignCommand
     session,ledger,opening=setup()
@@ -147,7 +147,7 @@ def test_shared_consent_and_independent_copy(tmp_path):
     asyncio.run(handle_design_command(session,req2,discard));decide(session,"apply")
     assert session.stores[ledger.project_id].ledger.features[-1].model_dump()["parameters"]["thickness"]==2
     assert session.stores[private].ledger.features[-1].model_dump()["parameters"]["thickness"]==4
-    from cadenza_backend.projects import ProjectRepository
+    from cadenza_backend.state.projects import ProjectRepository
     snapshot=session.snapshot()
     doc=ProjectDocument(document_version=document_version([snapshot]),name="Shared hollow assembly",primary_ledger_id=root.project_id,ledgers=snapshot)
     repo=ProjectRepository(tmp_path/"assembly.sqlite3");pid,_=repo.save(doc,None,0)
@@ -189,7 +189,7 @@ def test_upstream_resize_and_conflicts():
 @pytest.mark.parametrize("case",["untouched","opened_centre","surviving_rim"])
 def test_existing_contacts_use_actual_remaining_material(case):
     from . import test_planar_attachment_commands as planar
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from cadenza_contracts.design_commands import DesignCommand
     session=planar.fixture();op=planar.operation()
     if case=="surviving_rim":op["target_a"]["point"]=[-49,0,15]
@@ -213,7 +213,7 @@ def test_hollow_schema_reaches_provider_without_network(monkeypatch,provider):
     import httpx
     from types import SimpleNamespace
     from .test_model_client_usage import client,install_http
-    from cadenza_backend.agents.hollow_intents import CARD,INTENT
+    from cadenza_backend.agents.runtime.hollow_intents import CARD,INTENT
     result=dict(kind="proposal",description="2 mm inward walls",thickness=2)
     if provider=="anthropic":
         import anthropic

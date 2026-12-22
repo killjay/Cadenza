@@ -1,3 +1,7 @@
+export interface ConversationControl { version?: 1 | 2; part_creation_version?: 1 | 2 | 3; choice_id?: string | null; simplified_threads?: boolean; topic_id: string; reply_to?: string | null; new_topic?: boolean; }
+export interface ClarificationChoice { id: string; label: string; answer: string; }
+export interface ConversationState { choices?: ClarificationChoice[]; simplification_available: boolean; type: "conversation.state"; message_id: string; session_id: string; topic_id: string | null; revision: number; reply_to: string | null; question: string | null; goal: string; pending: string[]; handoff_name: string | null; mounting_handoff?: string | null; }
+
 /** TypeScript mirror of cadenza_contracts/messages.py. */
 
 import type { Assumption, Ledger, Vec3, SurfaceReference, ProfileEntity, ProfileSolution,
@@ -41,7 +45,7 @@ export interface ClientHello {
   session_id?: string | null;
 }
 
-export interface UserPrompt {
+export interface UserPrompt { conversation?: ConversationControl | null;
   type: "user.prompt";
   message_id: string;
   prompt: string;
@@ -124,7 +128,8 @@ export interface SourceFaceContext {
 export interface Interference {
   definition_id: string; component_a: string[]; component_b: string[]; volume_mm3: number;
 }
-export interface DesignPrompt {
+export interface DesignPrompt { conversation?: ConversationControl | null;
+  source_chat?: boolean;
   type: "design.prompt"; message_id: string; base_revision: number; ledger_id: string;
   feature_id?: string | null; scope: "source"; prompt: string; images?: InlineImage[];
   face?: SourceFaceContext | null;
@@ -140,7 +145,7 @@ export interface PromptCapabilitiesRequest { type: "design.prompt.capabilities";
 export type AssemblyPromptTarget = { kind: "definition" }
   | { kind: "instance"; component_id: string; detach_joint_ids?: string[] }
   | { kind: "attachment"; component_a: string; component_b: string; joint_id?: string | null };
-export interface AssemblyPrompt {
+export interface AssemblyPrompt { conversation?: ConversationControl | null;
   type: "design.assembly.prompt"; message_id: string; base_revision: number; ledger_id: string;
   owner_path: string[]; scope: "assembly_definition"; target: AssemblyPromptTarget; prompt: string; images?: InlineImage[];
 }
@@ -154,6 +159,7 @@ export interface AssemblyPromptCapabilitiesResponse {
   max_operations: 16; available: boolean; vision_available: boolean; reason: string | null;
 }
 export interface PromptCapabilitiesResponse {
+  source_chat?: true;
   type: "design.prompt.capabilities"; message_id: string; session_id: string;
   version: 1; scope: "source"; max_operations: 32;
   source_faces?: true;
@@ -282,7 +288,8 @@ export type PartOperation = Extract<CommandOperation, { op: "add_feature"; kind:
 export interface MultipartPlan {
   target: { mode: "initialize"; name: string }
     | { mode: "add_group"; name: string; instance_name: string; placement: AbsoluteAssemblyPlacement };
-  sources: { key: string; name: string; steps: PartCreationStep[] }[];
+  sources: { key: string; name: string; steps: PartCreationStep[];
+    threaded_hardware?: { kind: "bolt"; length: number } | { kind: "nut" } | null }[];
   instances: { key: string; name: string; placement: AbsoluteAssemblyPlacement;
     source: { kind: "new"; key: string } | { kind: "existing"; ledger_id: string } }[];
 }
@@ -292,9 +299,14 @@ export interface MultipartCreate extends MultipartPlan {
 export interface MultipartPlanRequest { version?: 1; message_id: string; base_revision: number; primary_ledger_id: string; }
 export interface MultipartPrompt extends MultipartPlanRequest {
   type: "design.multipart.prompt"; mode: "initialize" | "add_group"; prompt: string;
-  images?: InlineImage[]; reply_to?: string | null;
+  images?: InlineImage[]; reply_to?: string | null; mounting_handoff?: string | null;
+}
+export interface PlacementFit {
+  lower: string; upper: string; axis: "X" | "Y" | "Z"; movable?: string;
+  lower_tolerance?: number; upper_tolerance?: number;
 }
 export interface MultipartPlanDecision extends MultipartPlanRequest {
+  fit?: PlacementFit;
   type: "design.multipart.plan.decision"; plan_id: string; action: "generate" | "discard";
 }
 export interface MultipartPlanRevise extends MultipartPlanRequest {
@@ -308,12 +320,14 @@ export interface MultipartPromptCapabilitiesResponse extends MultipartPromptCapa
 export interface MultipartPlanResponse extends MultipartPlanRequest {
   type: "design.multipart.plan"; plan_id: string; revised_from?: string | null;
   result: { kind: "ready"; plan: MultipartPlan; description: string; summary: string;
-    assumptions: { field: string; value: string | number | boolean | null; basis: string; confidence: number }[]; limitations: string[] }
-    | { kind: "clarification"; question: string } | { kind: "unsupported"; reason: string };
+    assumptions: { field: string; value: string | number | boolean | null; basis: string; confidence: number }[]; limitations: string[]; fixed_geometry?: boolean; can_refine?: boolean;
+    conflict?: { instances: string[]; question: string; volume_mm3: number } | null }
+    | { kind: "clarification"; question: string; hardware_suggestion?: boolean } | { kind: "unsupported"; reason: string };
 }
 export interface MultipartPlanningStatus {
   type: "design.multipart.planning.status"; version: 1; message_id: string; plan_id: string | null;
   phase: "thinking" | "ready" | "clarification" | "unsupported" | "discarded" | "cancelled" | "failed";
+  assistant_mode?: "initialize" | "add_group" | null;
 }
 export interface MultipartCancel { type: "design.multipart.cancel"; version?: 1; message_id: string; request_id: string; }
 export interface MultipartCapabilitiesRequest { type: "design.multipart.capabilities"; version?: 1; message_id: string; }
@@ -335,7 +349,7 @@ export interface PartCreationStep { op: "create_step"; local_id: string; feature
 export type PartCreate = { type: "design.part.create"; message_id: string; base_revision: number; name: string }
   & ({ creation_version?: 1 | 2; operations: PartOperation[] } | { creation_version: 3; operations: PartCreationStep[] });
 export interface PartRename { type: "design.part.rename"; message_id: string; base_revision: number; ledger_id: string; name: string; }
-export interface PartPrompt { creation_version?: 1 | 2 | 3; type: "design.part.prompt"; message_id: string; base_revision: number; name: string; prompt: string; images: InlineImage[]; }
+export interface PartPrompt { conversation?: ConversationControl | null; creation_version?: 1 | 2 | 3; type: "design.part.prompt"; message_id: string; base_revision: number; name: string; prompt: string; images: InlineImage[]; }
 export interface PartViewRequest { type: "design.part.view"; message_id: string; base_revision: number; ledger_id: string; component_path?: string[] | null; }
 export interface PartViewReady { type: "design.part.view_ready"; message_id: string; session_id: string; revision: number;
   ledger_id: string; view_id: string; glb_url: string | null; step_url: string | null; empty: boolean;
@@ -394,6 +408,8 @@ export interface Limits {
 }
 
 export interface SessionReady {
+  conversation_version?: 1;
+  unified_chat?: boolean;
   type: "session.ready";
   session_id: string;
   contract_version: string;
@@ -538,6 +554,7 @@ export interface PreviewReady {
 export interface PreviewClosed { type: "design.preview_closed"; message_id: string; preview_id: string; }
 
 export type ServerMessage =
+  | ConversationState
   | MultipartCapabilitiesResponse | MultipartStatus
   | MultipartPromptCapabilitiesResponse | MultipartPlanResponse | MultipartPlanningStatus
   | EdgeCapabilitiesResponse | HollowCapabilitiesResponse | PostBoreCapabilitiesResponse | HollowBossCapabilitiesResponse | HollowHoleCapabilitiesResponse | ChamferCapabilitiesResponse | EdgeCandidatesResponse
@@ -608,6 +625,7 @@ export function decodeBlobFrame(frame: ArrayBuffer): { header: BlobHeader; paylo
 }
 
 const SERVER_MESSAGE_TYPES = new Set([
+  "conversation.state",
   "design.multipart.capabilities", "design.multipart.status",
   "design.multipart.prompt.capabilities", "design.multipart.plan", "design.multipart.planning.status",
   "design.assembly.prompt.capabilities",

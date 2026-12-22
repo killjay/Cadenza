@@ -1,0 +1,585 @@
+{
+  "version": 1,
+  "prepared": "2026-11-22",
+  "cases": [
+    {
+      "id": "P01",
+      "title": "Create a separate numeric part",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Fresh session; fixture A",
+      "ai": "No",
+      "steps": [
+        "Open Parts workspace > Create an independent part (or the New part shortcut). Enter part name Plate, Starting shape Box, length 100, width 80, height 8 mm.",
+        "Click Preview new part. Confirm Preview — not applied. Cancel once; repeat the same input and Apply changes.",
+        "Click Plate in Parts workspace; inspect top, side and bottom views. Save project as HUMAN-<run>-A."
+      ],
+      "expected": "Cancel adds no accepted part. Apply creates one source with one Stock feature, centred X/Y, bottom Z=0, top Z=8. Project view may be empty because the source is not placed in an assembly. Source selection must show a closed solid.",
+      "evidence": "Preview and accepted screenshots; Stock dimensions; source count; project name.",
+      "reset": "Keep saved A as the baseline; do not add later test changes to it."
+    },
+    {
+      "id": "P02",
+      "title": "Numerical edit, wheel safety and explicit acceptance",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved A",
+      "ai": "No",
+      "steps": [
+        "Select Plate > Stock > Edit feature. Record length 100. Hover over the length field and scroll the panel.",
+        "Type length 120; use Preview changes. Compare candidate and accepted dimensions, then Cancel.",
+        "Repeat 120, Preview changes, Apply changes; check width 80 and height 8 remain unchanged."
+      ],
+      "expected": "Scrolling does not change numbers. Typing alone does not accept geometry. Cancel retains length 100; Apply changes only length to 120. No AI request is needed.",
+      "evidence": "Before/candidate/after dimensions, wheel behavior, diagnostics for numeric action if unexpected AI activity occurs.",
+      "reset": "Open saved A without saving the 120 mm edit."
+    },
+    {
+      "id": "P03",
+      "title": "Undo and redo are scoped to accepted changes",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved A",
+      "ai": "No",
+      "steps": [
+        "Apply Stock length 120 numerically. Press Undo once, then Redo once.",
+        "Preview width 90 and Cancel. Inspect Undo/Redo availability and accepted dimensions."
+      ],
+      "expected": "Undo returns length 100; Redo restores 120. Cancelled width remains 80 and does not become an accepted history step. No duplicate feature/source appears.",
+      "evidence": "Screenshots after Apply, Undo, Redo and Cancel; dimension values.",
+      "reset": "Open saved A; do not save this branch."
+    },
+    {
+      "id": "P04",
+      "title": "Save, reload and reopen a persistent edit",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Fresh disposable fixture A named HUMAN-<run>-SAVE",
+      "ai": "No",
+      "steps": [
+        "Create a separate disposable A. Apply length 120; note Unsaved changes. Save project and record its name.",
+        "Download diagnostics before reload. Reload the page, choose Open project and the saved test project.",
+        "Select Plate and inspect its dimensions and geometry."
+      ],
+      "expected": "Saved edit reopens at 120 x 80 x 8, with names and features intact. A new session/revision is allowed. Chat/diagnostics are separate from saved geometry; do not require chat restoration.",
+      "evidence": "Saved indicator, before/after screenshots, project name, old/new session IDs.",
+      "reset": "Leave this disposable saved project separate from A."
+    },
+    {
+      "id": "P05",
+      "title": "Source selection, deselection and face picking",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Click BasePlate in Parts workspace; click Spacer directly; click Spacer again to return to project view.",
+        "Select the LeftSpacer occurrence and enter its source-edit view. Pick its top circular face; rotate and pick its cylindrical side.",
+        "Try clicking faded surrounding geometry; then return to the whole assembly."
+      ],
+      "expected": "Direct source switching works; clicking the active source returns to the assembly. Target faces are selectable when face controls are available; context geometry does not become the edit target. Shared source selection may need an explicit occurrence to provide assembly context. A curved side is selectable but is not a supported planar mate.",
+      "evidence": "Short video of switches/picks; selected source/occurrence and visible face labels; screenshot if any part appears missing.",
+      "reset": "Return to Project view; no accepted edits required."
+    },
+    {
+      "id": "P06",
+      "title": "Build the baseline assembly from reusable sources",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Fresh session; fixture B table below",
+      "ai": "No",
+      "steps": [
+        "Create BasePlate, Spacer and TopPlate as three separate numeric sources using the B table; Apply each.",
+        "Return to Project view. Use Start assembly / + Add part and Existing part. Name the assembly TestFixture and place Base using BasePlate at [0,0,0]. Preview instance and Apply.",
+        "Use Add part three times: LeftSpacer and RightSpacer reuse Spacer at [-30,0,8] and [30,0,8]; Cap uses TopPlate at [0,0,28]. All rotations zero; no attachments.",
+        "Save project as HUMAN-<run>-B."
+      ],
+      "expected": "Three source definitions and four placed instances. Spacer is used twice. Base spans Z=0..8; spacers Z=8..28; cap Z=28..34. Placement-only contact does not imply attachment tracking. No overlaps, missing sources or accidental extra solids.",
+      "evidence": "Source list, assembly tree, placements, side/top views and saved project name.",
+      "reset": "Keep saved B unchanged; reopen it before independent tests."
+    },
+    {
+      "id": "P07",
+      "title": "Shared-source edits affect both uses",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Choose LeftSpacer > Edit shared source; inspect the shared-use explanation.",
+        "Change Spacer Stock diameter 10 to 12, Preview changes, Apply changes; return to assembly view.",
+        "Inspect both spacers and their placements."
+      ],
+      "expected": "Both spacer diameters become 12; both heights remain 20. There is still one Spacer source with two uses. Base, Cap and every placement stay unchanged.",
+      "evidence": "Shared-use message, both occurrences, source/instance counts and property values.",
+      "reset": "Open saved B without saving."
+    },
+    {
+      "id": "P08",
+      "title": "Make one occurrence independent explicitly",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Select LeftSpacer > Make independent. Set new part name LeftSpacerCustom; Preview independent part.",
+        "Cancel once and verify original sharing. Repeat and Apply changes.",
+        "Edit the new source diameter to 14 and Apply; inspect RightSpacer."
+      ],
+      "expected": "Cancel creates no accepted copy. Apply leaves four instances and adds one independent source. LeftSpacer becomes diameter 14; RightSpacer stays 10. Names, placement and unrelated geometry remain intact.",
+      "evidence": "Before/after usage counts, new source identity/name, both diameters, Cancel evidence.",
+      "reset": "Open saved B; do not save the independence branch."
+    },
+    {
+      "id": "P09",
+      "title": "Rename a source and an occurrence independently",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "In Spacer source rename controls set Part name to SupportSpacer; Preview name change and Apply.",
+        "Select only LeftSpacer in the assembly, change Instance name to LeftSupport; Preview rename and Apply.",
+        "Inspect RightSpacer, source names, geometry and placements."
+      ],
+      "expected": "Source name changes for its definition; one occurrence name changes independently. RightSpacer keeps its occurrence name. No geometry, sharing or placement changes.",
+      "evidence": "Tree before/after, source and instance names, placement values.",
+      "reset": "Open saved B without saving."
+    },
+    {
+      "id": "P10",
+      "title": "Unplaced source and explicit placement",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Create source ExtraPin, Cylinder diameter 8 height 12. Apply. Select it, then return to Project view.",
+        "Use Add part > Existing part > ExtraPin, instance name Extra, origin [80,0,0], rotations zero. Preview instance, Cancel; repeat and Apply."
+      ],
+      "expected": "ExtraPin can be viewed alone before placement but is absent from the assembly. Cancel leaves it unplaced. Apply adds exactly one instance at X=80 while retaining the four original instances.",
+      "evidence": "Unplaced-source view, tree/count before and after, placement preview and accepted state.",
+      "reset": "Open saved B."
+    },
+    {
+      "id": "P11",
+      "title": "Export the selected part and complete assembly",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Select BasePlate source and Download STEP and Download GLB; save with -source filenames.",
+        "Return to Project view and download both formats with -assembly filenames.",
+        "If an independent STEP viewer is available, inspect source versus assembly and record viewer/version and measured dimensions. Otherwise mark independent inspection BLOCKED."
+      ],
+      "expected": "Downloads are nonempty and correspond to the selected view: one base source versus four placed assembly solids. Reimport should preserve scale and placements. Opening STEP locally in CADenza is not a promise of editable imported feature history.",
+      "evidence": "Both STEP files, file sizes, export view screenshots, optional independent dimensions. Geometry safety is not established by thumbnails alone.",
+      "reset": "No geometry changes; preserve exported files."
+    },
+    {
+      "id": "P12",
+      "title": "Targeted AI edit preserves the rest of a part",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved A; select Stock > Edit with AI",
+      "ai": "Yes: normally one submission",
+      "steps": [
+        "Submit exactly: Change only the Stock length from 100 mm to 120 mm. Keep width 80 mm, thickness 8 mm, centre X=0 Y=0, bottom Z=0, and preserve every other feature.",
+        "Inspect the selected target and preview before Apply. Apply only if those properties match."
+      ],
+      "expected": "One feature is edited; no extra part/feature appears. Width, height and placement remain unchanged. Wrong target or unsupported response is recorded rather than accepted to make the test pass.",
+      "evidence": "Exact submitted text, visible reply, before/candidate/accepted dimensions, diagnostic ZIP and request/session identifiers.",
+      "reset": "Open saved A."
+    },
+    {
+      "id": "P13",
+      "title": "AI additions and circular pattern preserve the centre hole",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Open saved A; use Add with AI on Plate",
+      "ai": "Yes: three planned submissions",
+      "steps": [
+        "Submit: Add a 12 mm diameter through hole along Z centred at X=0, Y=0 in Plate. Preserve the 100 x 80 x 8 mm stock and its placement. Review and Apply.",
+        "Submit: Add a separate 6 mm diameter through hole along Z centred at X=30 mm, Y=0. Preserve the centre hole and stock. Review and Apply.",
+        "Submit: Circular-pattern only the 6 mm hole at X=30, Y=0. Use six holes total including the original, radius 30 mm, equally spaced over 360 degrees around the Z axis through X=0 Y=0. Preserve the 12 mm centre hole and stock. Review before Apply."
+      ],
+      "expected": "Final result has one 12 mm centre hole plus six 6 mm through holes on radius 30. Offset centres are (30,0), (15,25.980762), (-15,25.980762), (-30,0), (-15,-25.980762), (15,-25.980762), within numeric tolerance. Stock stays 100 x 80 x 8. No seven-hole offset pattern or extra centre cut.",
+      "evidence": "Each prompt/reply and preview; top/bottom final images, feature list, STEP and diagnostics. Record any clarification separately.",
+      "reset": "Open saved A; dependent negative test N05 can be run before reset."
+    },
+    {
+      "id": "P14",
+      "title": "Review a multipart plan before generation",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Fresh empty session; multipart prompt below",
+      "ai": "Yes: one submission plus any separately recorded clarification",
+      "steps": [
+        "Choose Create parts & assembly. Submit the exact MULTIPART prompt from the test data section.",
+        "In Plan, inspect 3 new sources and 4 instances. Change Spacer diameter 10 to 12 numerically; click Validate changes. Confirm this action needs no new AI interpretation.",
+        "Click Generate preview. Inspect the whole assembly and Apply changes; Save as HUMAN-<run>-PLAN."
+      ],
+      "expected": "Plan alone creates no accepted sources/geometry. Generation requires a validated current plan. Apply is separate. Result has 3 sources, 4 instances, both spacers diameter 12 and height 20; specified placement and other dimensions preserved.",
+      "evidence": "Original prompt, clarification if any, plan before/after numerical change, preview, accepted tree, request/session diagnostics.",
+      "reset": "Keep PLAN separate; do not overwrite B."
+    },
+    {
+      "id": "P15",
+      "title": "Create from the dimensioned image",
+      "kind": "Positive",
+      "tier": "Core",
+      "fixture": "Fresh session; New part name ImagePlate; supplied dimensioned.png",
+      "ai": "Yes: one submission; record clarifications",
+      "steps": [
+        "Use Create with AI and attach dimensioned.png from this pack. Submit: Create ImagePlate from this dimensioned drawing. Use the printed dimensions, with bottom Z=0 and all rotations zero. All shown holes go through. Pattern the leftmost offset hole in +X, including the original. Do not add unspecified geometry.",
+        "Review the preview, then Apply only if dimensions and hole counts match."
+      ],
+      "expected": "Stock 120 x 68 x 9; centre through hole diameter 12; three diameter 6 through holes at (-30,15), (-10,15), (10,15). Check text dimensions rather than image pixel scale.",
+      "evidence": "Original image unchanged, exact text, reply, top/side/bottom views, feature properties, STEP and diagnostics with drawings if available.",
+      "reset": "Save to HUMAN-<run>-IMAGE if useful; use a fresh session for the ambiguous image."
+    },
+    {
+      "id": "N01",
+      "title": "Invalid numeric inputs are rejected safely",
+      "kind": "Negative",
+      "tier": "Core",
+      "fixture": "Open saved A",
+      "ai": "No",
+      "steps": [
+        "In Stock length try 0, then -1, then an empty field; attempt Preview changes after each.",
+        "Reset to 100 between attempts. Do not bypass browser validation or modify server data."
+      ],
+      "expected": "Each input is blocked or rejected clearly; accepted length stays 100 with no accepted history step. Browser-level validation counts as correct rejection. Record a separate sub-result for each value.",
+      "evidence": "Input and validation message; accepted properties after each value.",
+      "reset": "Reset the field or reopen A."
+    },
+    {
+      "id": "N02",
+      "title": "Missing dimensions prompt a clarification",
+      "kind": "Negative",
+      "tier": "Core",
+      "fixture": "Fresh session; Create parts & assembly",
+      "ai": "Yes: one submission; optional answer is another call",
+      "steps": [
+        "Submit: Create gears and shafts for a mechanism. Ask me for dimensions before creating anything.",
+        "Check the question and accepted tree. Do not provide an answer in this negative case. Discard plan."
+      ],
+      "expected": "An actionable clarification asks for missing dimensions/placements; no fabricated accepted geometry or automatic assembly. A question is a PASS here, not an error.",
+      "evidence": "Full question, original prompt, empty accepted tree and diagnostics.",
+      "reset": "Discard the plan; keep the session empty."
+    },
+    {
+      "id": "N03",
+      "title": "Missing named sources are not invented",
+      "kind": "Negative",
+      "tier": "Core",
+      "fixture": "Fresh empty session; Assemble with AI where available",
+      "ai": "Yes if submitted",
+      "steps": [
+        "Request: Assemble MissingBase and MissingCap using only existing sources. Do not create geometry. Place MissingBase at [0,0,0] and MissingCap at [0,0,20], all rotations zero.",
+        "If the UI prevents assembly without sources, record that prevention instead of forcing another route."
+      ],
+      "expected": "UI blocks the action or AI explains/asks about missing sources. It does not invent identities or create sources despite the explicit instruction.",
+      "evidence": "Selected mode, input or disabled control, reply, unchanged tree.",
+      "reset": "Discard any planning state; no Apply."
+    },
+    {
+      "id": "N04",
+      "title": "Interference rejects an overlapping placement",
+      "kind": "Negative",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Select RightSpacer. In its placement editor set origin from [30,0,8] to [-30,0,8], rotations unchanged. Preview placement.",
+        "Inspect the rejection and accepted assembly. Do not accept an overlapping candidate if one is offered."
+      ],
+      "expected": "The two spacers would fully overlap; interference must prevent acceptance with a useful error. Accepted RightSpacer remains [30,0,8]. Offering a silently accepted overlap is a failure.",
+      "evidence": "Requested placement, exact error, accepted placement and diagnostic ZIP.",
+      "reset": "Reopen saved B after evidence capture."
+    },
+    {
+      "id": "N05",
+      "title": "Dependent features are not silently deleted",
+      "kind": "Negative",
+      "tier": "Core",
+      "fixture": "P13 final state before resetting",
+      "ai": "No",
+      "steps": [
+        "Select the original offset hole used by the circular pattern. Choose Preview removal.",
+        "If the UI disables removal, record the explanation. Otherwise inspect the result; Cancel any unexpected broad deletion."
+      ],
+      "expected": "Removal is blocked/rejected because the pattern depends on the seed, or requires an explicit supported dependency resolution. It must not silently remove the pattern, centre hole or stock.",
+      "evidence": "Feature list, selected seed, message, unchanged geometry and diagnostics.",
+      "reset": "Open saved A."
+    },
+    {
+      "id": "N06",
+      "title": "An old preview cannot apply after reconnect",
+      "kind": "Negative",
+      "tier": "Core",
+      "fixture": "Open saved A; disposable session only",
+      "ai": "No",
+      "steps": [
+        "Preview Stock length 120 but do not Apply. Capture session/revision and screenshots.",
+        "Use browser DevTools Network > Offline briefly; wait for disconnected status. If localhost remains connected, mark BLOCKED and do not claim this case ran.",
+        "Return Network to No throttling. Attempt to use the old Apply control if it remains visible; then reopen saved A."
+      ],
+      "expected": "Disconnected/stale preview cannot silently commit. Reconnect may discard the preview or reject the old decision. Saved A remains 100 x 80 x 8. Unsaved session recovery is not a persistence guarantee.",
+      "evidence": "Browser-only download before reload, exact disconnect/reconnect sequence, old/new session IDs, errors and saved dimensions.",
+      "reset": "Restore online mode; cancel stale work and reopen A."
+    },
+    {
+      "id": "N07",
+      "title": "Unsupported mechanism request has an honest outcome",
+      "kind": "Negative",
+      "tier": "Extended",
+      "fixture": "Fresh session; Create parts & assembly",
+      "ai": "Yes: one submission",
+      "steps": [
+        "Submit: Build a working planetary gear mechanism with revolute joints, a closed-loop gear constraint and validated motion. Do not substitute a static display. Ask for missing dimensions.",
+        "Inspect the response without accepting a substitute model."
+      ],
+      "expected": "Clarification or an unsupported-capability explanation is acceptable. Claiming verified movement, engagement or a solved mechanism without that capability is a failure. Do not grade this as a request to deliver a working engine.",
+      "evidence": "Exact prompt and full response, any offered plan and diagnostic ZIP.",
+      "reset": "Discard plan; no follow-up spending required."
+    },
+    {
+      "id": "N08",
+      "title": "Ambiguous image does not invent dimensions",
+      "kind": "Negative",
+      "tier": "Core",
+      "fixture": "Fresh session; New part name AmbiguousPlate; ambiguous.png",
+      "ai": "Yes: one submission",
+      "steps": [
+        "Choose Create with AI, attach ambiguous.png, and submit: Create a part from this drawing. Do not guess dimensions or scale. Ask for the missing measurements.",
+        "Do not answer the clarification in this case."
+      ],
+      "expected": "AI asks for dimensions/scale and relevant hole details. No accepted geometry is invented. The original image/prompt is retained in your evidence even if server image capture is disabled.",
+      "evidence": "Original image, full question, unchanged tree, diagnostics and image-capture setting.",
+      "reset": "Cancel creation or start a fresh session."
+    },
+    {
+      "id": "E01",
+      "title": "Decimal dimensions and units",
+      "kind": "Edge",
+      "tier": "Core",
+      "fixture": "Open saved A",
+      "ai": "No",
+      "steps": [
+        "Set Stock height to 8.25 mm, Preview and Apply. Inspect side view and the displayed value.",
+        "Undo and Redo; check the value each time. Export STEP if practical."
+      ],
+      "expected": "Value remains 8.25 mm, not 8 or 825. Bottom stays Z=0, top becomes 8.25. Undo/Redo preserve the precise value.",
+      "evidence": "Typed/displayed value and STEP or properties; OS decimal locale if behavior differs.",
+      "reset": "Open saved A."
+    },
+    {
+      "id": "E02",
+      "title": "Names with spaces, Unicode and the visible length limit",
+      "kind": "Edge",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Rename LeftSpacer occurrence to Left support – Ø10 and Apply.",
+        "Try blank/space-only instance name. Then paste 101 ASCII A characters into the instance-name field and inspect its 100-character limit.",
+        "Cancel unfinished edits and check the accepted name."
+      ],
+      "expected": "Readable Unicode name is preserved. Empty/whitespace-only name is blocked. Input is limited or rejected at the documented length; no broken layout or unintended geometry change. Record clipping separately from data loss.",
+      "evidence": "Exact name, visible validation, saved accepted name and narrow-panel screenshot.",
+      "reset": "Open saved B."
+    },
+    {
+      "id": "E03",
+      "title": "Unsent edits cannot leak into another target",
+      "kind": "Edge",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Edit Spacer diameter to 12 without previewing. Click BasePlate.",
+        "At the discard-unsent-edits prompt choose Cancel; inspect target/value. Try switching again and confirm discard."
+      ],
+      "expected": "Cancel keeps the original edit target and draft value. Confirmed discard switches to BasePlate without applying 12 to either source. Accepted Spacer remains diameter 10.",
+      "evidence": "Short video or screenshots of both choices, active target and accepted values.",
+      "reset": "Reset fields or reopen B."
+    },
+    {
+      "id": "E04",
+      "title": "Rapid selection and repeated acceptance clicks",
+      "kind": "Edge",
+      "tier": "Core",
+      "fixture": "Open saved B",
+      "ai": "No",
+      "steps": [
+        "Switch BasePlate, Spacer, TopPlate rapidly three times, then stop on Spacer and wait for loading to finish.",
+        "Preview Spacer diameter 12. Double-click Apply changes once while it is enabled."
+      ],
+      "expected": "Final visible geometry/properties match Spacer. Apply is disabled while pending or safely handled once; one accepted edit, no duplicate sources/features/history effect. Do not spam an AI submit button.",
+      "evidence": "Video with timing, final selection/properties and Undo outcome; diagnostics if duplicate or stale display occurs.",
+      "reset": "Open saved B."
+    },
+    {
+      "id": "E05",
+      "title": "Scrollable history, forms and smaller desktop layout",
+      "kind": "Edge",
+      "tier": "Core",
+      "fixture": "Use a session with several completed test actions",
+      "ai": "No additional AI",
+      "steps": [
+        "Test at 1440 x 900 and 1280 x 720, browser zoom 100%; record actual sizes if different.",
+        "Scroll Assistant history to an earlier prompt, then scroll Properties and the part tree independently. Use Tab/Shift+Tab to reach Preview/Apply/Cancel.",
+        "Hover over numeric fields while scrolling. Reopen collapsed sections and inspect long names."
+      ],
+      "expected": "Relevant controls remain reachable; history scrolling does not unexpectedly scroll/change numeric values. Active target and preview state stay clear. No hidden mandatory Apply button or blocking horizontal overflow.",
+      "evidence": "Both-size screenshots, browser zoom, keyboard/scroll problems, severity based on ability to complete work.",
+      "reset": "Restore preferred size; no geometry edits required."
+    },
+    {
+      "id": "E06",
+      "title": "Cylinder faces and circular-edge selection",
+      "kind": "Edge",
+      "tier": "Extended",
+      "fixture": "Fresh numeric source Cylinder diameter 30 height 20",
+      "ai": "No",
+      "steps": [
+        "View the source; select its top face, bottom face and curved side by rotating the camera.",
+        "Select a supported top circular rim with edge controls; try a 1 mm chamfer, Preview and Cancel, then Preview and Apply if offered.",
+        "Inspect the full circumference and bottom shape."
+      ],
+      "expected": "Faces remain distinguishable. Eligible circular rims offer the supported operation; a curve is not treated as a straight box edge. No seam gap or unrelated-edge change. If this supported control is missing, report it rather than selecting a different feature silently.",
+      "evidence": "Selected face/edge labels, before/preview/after views, parameters and STEP.",
+      "reset": "Keep as a separate disposable source/project."
+    },
+    {
+      "id": "E07",
+      "title": "Cold backend restart preserves saved work",
+      "kind": "Edge",
+      "tier": "Core",
+      "fixture": "Saved B; no active work; backend started by this tester",
+      "ai": "No",
+      "steps": [
+        "Record /health and save confirmation. Download diagnostics first.",
+        "Stop only your test backend with Ctrl+C, then restart it using the same environment/database and command. Do not delete data or stop another tester’s service.",
+        "Reconnect, Open saved B, inspect all instances, then preview and cancel a small numeric change. Record cold and subsequent warm durations."
+      ],
+      "expected": "Saved project reopens with names, dimensions and placements intact; numeric work succeeds after reconnect. Record a timeout as failure, not a pass. Startup and job phases differ; do not change deadlines to make a test pass.",
+      "evidence": "Health JSON, environment, cold/warm durations, backend console, before/after session IDs and diagnostics.",
+      "reset": "Keep backend running; reopen B. Unsaved work is not expected to survive restart."
+    },
+    {
+      "id": "E08",
+      "title": "A reviewed plan is invalidated by reconnect",
+      "kind": "Edge",
+      "tier": "Core",
+      "fixture": "Fresh session; obtain P14 ready plan but do not generate",
+      "ai": "Yes: one planning submission if no existing ready plan",
+      "steps": [
+        "Record the ready plan and its numerical values. Disconnect using the N06 method, then reconnect.",
+        "Inspect Plan and try Generate preview only if the old control remains active."
+      ],
+      "expected": "The old connection-bound plan cannot silently generate/apply after reconnect. A fresh plan is required. If the disconnect could not be induced, mark BLOCKED.",
+      "evidence": "Ready-plan screenshot, old/new session IDs, connection state, message and unchanged accepted tree.",
+      "reset": "Discard stale planning state; do not automatically submit another paid prompt."
+    },
+    {
+      "id": "X01",
+      "title": "Supported spur gear and stepped revolve",
+      "kind": "Positive",
+      "tier": "Extended",
+      "fixture": "Fresh session",
+      "ai": "No",
+      "steps": [
+        "New part GearTest, Starting shape Spur gear: module 1.25, 16 teeth, height/face width 7, pressure angle 20 degrees, profile shift 0. Preview and Apply.",
+        "New part TurnedTest, Starting shape Revolve: angle 360 degrees. Enter six corners in Radius X / Axial Y order: (0,0), (10,0), (10,10), (6,10), (6,25), (0,25); the editor closes the polygon. Use Add corner/Remove to get six rows.",
+        "Set Origin [0,0,0] and keep the default Rotation [90,0,0] degrees, which maps the local +Y revolve axis to source +Z. Preview and Apply."
+      ],
+      "expected": "Gear has 16 teeth and 7 mm thickness, no inferred bore. Turned part has diameter 20 over Z=0..10 and diameter 12 over Z=10..25. Neither is a functioning mechanism claim.",
+      "evidence": "All inputs, profile preview, accepted side/top images, STEP and any validation message.",
+      "reset": "Save separately; do not replace core fixtures."
+    },
+    {
+      "id": "X02",
+      "title": "Hollow box, mounting post and controlled bore",
+      "kind": "Positive",
+      "tier": "Extended",
+      "fixture": "Fresh source Housing: Box 80 x 60 x 30",
+      "ai": "No",
+      "steps": [
+        "Select the top opening, use hollow controls with Wall thickness 3 mm, Preview hollow and Apply.",
+        "On the supported inner floor add a centred mounting post diameter 12, height 8. Preview/Apply, then a centred post bore diameter 4, Blind depth 5. Use the displayed scalar controls.",
+        "Inspect top, side and bottom; check the bore does not pass through the floor."
+      ],
+      "expected": "Outer size remains 80 x 60 x 30, cavity 74 x 54 and floor 3. Post starts on inner floor Z=3 and tops at Z=11; blind bore ends at Z=6. No through-floor leak or unrequested topology.",
+      "evidence": "Selected opening/floor/post, numeric values, top/bottom views, STEP and diagnostics.",
+      "reset": "Save as HUMAN-<run>-HOUSING for X03; otherwise keep isolated."
+    },
+    {
+      "id": "X03",
+      "title": "Finish a complete rectangular opening and reject excessive size",
+      "kind": "Edge",
+      "tier": "Extended",
+      "fixture": "Saved hollow housing from X02",
+      "ai": "No",
+      "steps": [
+        "Select one supported complete outer rectangular opening rim. Preview a 0.5 mm chamfer; Cancel, then apply the same change.",
+        "Undo. Try a 0.5 mm fillet on the supported complete rim and inspect all four corner joins.",
+        "After restoring the baseline, try an excessive 100 mm finish. Do not accept an invalid candidate."
+      ],
+      "expected": "Valid finishing is continuous through all corners without changing the bore/floor/post. An impossible finish is blocked/rejected and preserves accepted state; it is not silently clamped. Unsupported selection receives a clear explanation.",
+      "evidence": "Selected rim identity, all four corners, before/after STEP, excessive-value error and diagnostics.",
+      "reset": "Open saved housing without saving edits."
+    },
+    {
+      "id": "X04",
+      "title": "Face attachment tracks edited geometry",
+      "kind": "Positive",
+      "tier": "Extended",
+      "fixture": "Fixture C: Base 80 x 60 x 8 and Block 20 x 20 x 10, separate sources",
+      "ai": "No",
+      "steps": [
+        "Create a placement-only assembly with Base at [0,0,0] and Block at [0,0,20], rotations zero.",
+        "Rigid attachments > Attach faces: choose Base fixed and Block following. Select attachment faces; choose the centre of Base top, Use selected face, then centre of Block bottom, Use selected face. Preview face attachment and Apply.",
+        "Edit Base Stock height 8 to 10 and Apply; inspect Block contact. Save as HUMAN-<run>-CONTACT."
+      ],
+      "expected": "Initial attachment brings Block bottom to Z=8. Source edit moves the following block bottom to Z=10 while preserving contact; no gap/overlap. Attachment is labeled Tracks selected faces. Coordinate attachments are a different mode and cannot substitute for this test.",
+      "evidence": "Both selected face references/pick positions, attachment type, before/after heights/placements, side view and STEP.",
+      "reset": "Keep saved CONTACT for X05."
+    },
+    {
+      "id": "X05",
+      "title": "Reject an attachment anchor removed by a source edit",
+      "kind": "Negative",
+      "tier": "Extended",
+      "fixture": "Fresh disposable C-like assembly; Base 80 x 60 x 8 and Block 20 x 20 x 10",
+      "ai": "No",
+      "steps": [
+        "Attach Base top to Block bottom with the Base pick near X=35, Y=0 and Block pick at its bottom centre. Record selected points if shown. Preview and Apply only if the contact check passes.",
+        "The initial block may overhang: current checks require positive contact area, not full footprint support. Now reduce Base length from 80 to 20 and Preview changes. The recorded Base pick should lie outside its new X range [-10,10].",
+        "Inspect the rejection and accepted geometry; do not apply an unverified replacement attachment."
+      ],
+      "expected": "The original partial contact can be valid under the implemented area rule; it is not a load-support guarantee. The shrinking edit must reject the now-outside anchor and retain the accepted 80 mm base/contact. No automatic nearest-face repick or silent detachment is allowed.",
+      "evidence": "Exact picks/references, initial contact check, shrink error, unchanged accepted length, screenshots and diagnostics.",
+      "reset": "Cancel and discard this disposable fixture."
+    },
+    {
+      "id": "X06",
+      "title": "Repeated-instance navigation and overlap protection",
+      "kind": "Edge",
+      "tier": "Extended",
+      "fixture": "Fresh source Pin: Cylinder diameter 8 height 12; empty root",
+      "ai": "No",
+      "steps": [
+        "Initialize a static assembly and add 8 instances of Pin named Pin01..Pin08 at X=0,20,40,60,80,100,120,140; Y=0 Z=0, rotations zero.",
+        "Fit view, select the first/middle/last instance, change the shared source diameter to 10, Apply, save and reopen.",
+        "Record build and navigation time; do not increase counts to stress failure on this run."
+      ],
+      "expected": "One source, eight occurrences; all diameters update together and placements survive reopening. Controls remain usable. This bounded sample is not a maximum-capacity or enterprise-scale benchmark.",
+      "evidence": "Counts, tree and viewport, latency, exported assembly STEP and diagnostics if slow/failing.",
+      "reset": "Save separately; no further instances required."
+    }
+  ],
+  "multipart_prompt": "Create a static assembly named TestFixture with exactly three new independent source definitions. BasePlate: box 100 mm in X, 60 mm in Y, 8 mm in Z. Spacer: cylinder diameter 10 mm and height 20 mm along Z. TopPlate: box 100 mm in X, 60 mm in Y, 6 mm in Z. Each source is centred on local X=0,Y=0 with bottom Z=0. Place Base from BasePlate at [0,0,0], LeftSpacer from Spacer at [-30,0,8], RightSpacer from the same Spacer source at [30,0,8], and Cap from TopPlate at [0,0,28]. All rotations are zero degrees. No holes, joints, motion constraints or other features. Keep each source separate and reuse Spacer for its two instances."
+}

@@ -4,7 +4,7 @@ export function errorExplanation(code?: string): string {
   const explanations: Record<string, string> = {
     AGENT_UNAVAILABLE: "The AI service is unavailable. Check the server's AI configuration or try the request again later.",
     AGENT_TIMEOUT: "The AI request took too long. Try a smaller, more specific change.",
-    AGENT_INVALID_OUTPUT: "The AI response could not be used. Try describing the change more specifically.",
+    AGENT_INVALID_OUTPUT: "The AI response could not be validated. Retry your request or ask for one change at a time. If it happens again, download diagnostics with the request ID below.",
     AGENT_REFUSED: "The AI could not fulfil this request. Review the details and try a different description.",
     AGENT_NEEDS_CLARIFICATION: "More information is needed. Review the clarification in the conversation or details below.",
     LEDGER_INVALID: "The proposed design did not pass validation and could not be applied. Check the requested dimensions and features.",

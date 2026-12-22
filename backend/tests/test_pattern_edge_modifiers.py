@@ -2,9 +2,9 @@
 import asyncio
 from copy import deepcopy
 import pytest
-from cadenza_backend.ledger_store import LedgerStore
-from cadenza_backend.part_recipes import compile_part_recipe
-from cadenza_backend.design_commands import handle_design_command
+from cadenza_backend.state.ledger_store import LedgerStore
+from cadenza_backend.parts.part_recipes import compile_part_recipe
+from cadenza_backend.design.design_commands import handle_design_command
 from cadenza_contracts.errors import CadenzaError
 from cadenza_geometry.edge_references import edge_candidates
 from cadenza_geometry.builder import build_solid
@@ -63,7 +63,7 @@ def test_pattern_ai_target_admission_and_discovery(patterned,modifier):
     from unittest.mock import AsyncMock
     from cadenza_contracts.edge_modifiers import EdgeCandidatesRequest
     from cadenza_contracts.messages import DesignPrompt, parse_server_message
-    from cadenza_backend.design_prompts import handle_design_prompt
+    from cadenza_backend.design.design_prompts import handle_design_prompt
     session,ledger,ref=edges.setup(); emitted=[]
     async def emit(frame):emitted.append(frame)
     for version in [1,2]:
@@ -90,7 +90,7 @@ def test_pattern_finish_cannot_remove_a_required_planar_contact(modifier):
     import math
     from cadenza_contracts.ledger import Ledger
     from cadenza_contracts.design_commands import DesignCommand
-    from cadenza_backend.assembly_commands import handle_assembly_command
+    from cadenza_backend.assembly.assembly_commands import handle_assembly_command
     from .test_planar_attachment_commands import fixture,operation,request
     session=fixture()
     raw=session.stores["spacer"].ledger.model_dump(mode="json")

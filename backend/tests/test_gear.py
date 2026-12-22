@@ -1,7 +1,7 @@
 """Gears through the agent layer: prompt -> ledger -> built revision.
 
 The geometry package already proves the teeth are involutes and the solid is
-valid (`geometry/tests/test_gear.py`). What is left to prove here is that the
+valid (`geometry_engine/tests/test_gear.py`). What is left to prove here is that the
 server treats `gear` like every other feature kind — that it validates against
 the contract, survives a patch, and comes back as real bytes — plus the one
 thing that is genuinely new at this layer: a gear is the first feature whose
@@ -17,17 +17,17 @@ from __future__ import annotations
 
 import pytest
 
-from cadenza_backend import geometry_bridge
-from cadenza_backend.agents.draftsman import (
+from cadenza_backend.geometry_gateway import geometry_bridge
+from cadenza_backend.agents.draftsman.draftsman_client import (
     DRAFTSMAN_OUTPUT_SCHEMA,
     _to_contract_features,
     DraftedFeature,
     draftsman_system,
 )
-from cadenza_backend.agents.machinist import MACHINIST_SYSTEM
+from cadenza_backend.agents.machinist.machinist_client import MACHINIST_SYSTEM
 from cadenza_backend.contracts_bridge import FEATURE_KINDS, Ledger
-from cadenza_backend.orchestrator import handle_prompt
-from cadenza_backend.session import Session
+from cadenza_backend.orchestration.orchestrator import handle_prompt
+from cadenza_backend.state.session import Session
 
 pytestmark = pytest.mark.anyio
 

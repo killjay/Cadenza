@@ -22,7 +22,7 @@ from cadenza_backend.contracts_bridge import (
     PatchOp,
     Placement,
 )
-from cadenza_backend.ledger_store import LedgerStore, apply_patch
+from cadenza_backend.state.ledger_store import LedgerStore, apply_patch
 from tests.conftest import BASE_ID, HOLE_ID
 
 # --------------------------------------------------------------------------- #

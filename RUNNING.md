@@ -32,6 +32,13 @@ geometry kernel"*, you are running an interpreter without build123d installed.
 
 Reviewer setup and current feature boundaries: [product walkthrough](docs/product_walkthrough.html). Keep the review checkout fixed while development continues separately.
 
+For independent product review, start with the [practical engineering tests](docs/real_world_human_testing.html)
+and their [results sheet](docs/real_world_human_testing_results.csv): motor adapter flange, electronics enclosure,
+and sensor stand. The [original regression checklist](docs/human_testing.html) and its
+[results sheet](docs/human_testing_results.csv) remain available. Both packs use the
+[run/issue template](docs/human_testing_run_template.md), separate positive/negative/edge cases,
+mark AI usage, and list the evidence needed for review.
+
 ## Start it
 
 ```bash
@@ -54,9 +61,9 @@ into the composer in the right-hand pane.
 ## Tests
 
 ```bash
-cd backend  && ..\.venv\Scripts\python -m pytest -q   # 64
-cd shared   && ..\.venv\Scripts\python -m pytest -q   # 20
-cd geometry && ..\.venv\Scripts\python -m pytest -q   # 56
+cd backend  && ..\.venv\Scripts\python -m pytest -q
+cd shared   && ..\.venv\Scripts\python -m pytest -q
+cd geometry_engine && ..\.venv\Scripts\python -m pytest -q
 cd web      && npm run typecheck && npm run build
 ```
 
@@ -65,13 +72,125 @@ free and offline. That also means **the suite cannot tell you whether the
 Draftsman actually reads drawings correctly**; only a live run can, and there is
 no substitute for looking at the part it produced.
 
-## Offline 3D workflow evaluation
+## Representative 3D lifecycle acceptance (V1)
+
+From the repository root, use the combined environment with real build123d/OCCT:
+
+```powershell
+.venv/Scripts/python.exe -m cadenza_backend.evaluation.three_d_acceptance --output project_details/v1-run
+.venv/Scripts/python.exe -m pytest backend/tests/test_three_d_acceptance.py backend/tests/test_three_d_acceptance_report.py -q
+```
+
+Use a **new output directory** each time. Open its `report.html` in a browser, or
+print it to PDF. `results.json` records the exact actions, input/source hashes,
+timings, diagnostic IDs and per-action STEP artifacts. `observer/manifest.json`
+and GLB checkpoints use the existing separate read-only evaluation viewer.
+This command does not start or change your interactive frontend/backend.
+
+The 15 synthetic scenarios cover patterned plates, stepped revolves, enclosures,
+face-attached fixtures and static gear/shaft assemblies. They exercise scoped
+numeric/prompt edits, explicit Apply/Cancel, history, source sharing and copies,
+multipart plan review, save/reopen in a fresh backend process, and independent
+STEP measurements. Inputs and image hashes are frozen in
+`backend/tests/fixtures/three_d_acceptance/freeze.json`.
+
+Use `--case PL01` to select a scenario, `--split development` or `--split holdout`
+to choose a split, and `--repeats 2` for separate repeated results (maximum 3).
+Failures stop dependent actions in that scenario and remain recorded even when
+a later repeat passes. Exit code zero means the selected automated checks passed;
+browser/human/live review and second-environment checks have separate statuses.
+Run native CAD suites sequentially. Startup and job limits are unchanged.
+
+V1 is **offline only**: it rejects live/provider/model/budget options and makes
+no provider calls. Scripted image responses verify delivery and clarification,
+not drawing understanding. A static gear display does not establish engagement
+or motion. Real inference needs a separately agreed pilot and budget.
+
+## Seven-journey live pilot (V2)
+
+V2 is a separate development evaluator. Its default command only validates the
+frozen, response-free pilot and prints its manifest/source hashes. It makes no
+provider or token-count requests:
+
+```powershell
+.venv/Scripts/python.exe -m cadenza_backend.evaluation.three_d_live_evaluation
+```
+
+The pilot covers a patterned plate with addition/removal, a stepped revolve,
+enclosure bore/rim edits, independent fixture sources and placement, multipart
+static drivetrain planning, and two image cases. It includes 15 primary
+interpretations and at most six authored clarification follow-ups. Numeric edits,
+Apply/Cancel, history, save/reopen and independent STEP checks use existing owners.
+It does not prove arbitrary CAD accuracy, gear motion or unsupported mating types.
+
+Paid execution requires **separate explicit launch approval** of the exact model,
+manifest/source hashes, cases and allowance. Current proposed policy is direct
+Anthropic `claude-sonnet-5-5`, medium effort, up to 8,000 output and 20,000 counted
+input tokens per request, 21 attempts and $3 maximum study reservations. Recheck
+pricing and model availability at launch. Use the existing local API key; never
+put it in the approval file or reports. An approval JSON contains only:
+
+```json
+{
+  "study_id": "approved-v2-pilot",
+  "cap_usd": "3",
+  "max_attempts": 21,
+  "manifest_sha256": "COPY_THE_64_CHARACTER_DRY_RUN_MANIFEST_HASH",
+  "source_sha256": "COPY_THE_64_CHARACTER_DRY_RUN_SOURCE_HASH"
+}
+```
+
+The example is deliberately incomplete until reviewed hashes are supplied.
+Defaults pin the provider/model and reviewed pricing; unreviewed alternatives
+are rejected. After launch approval, the two-call text smoke uses LRV01 with
+follow-ups disabled and a $0.50 sublimit:
+
+```powershell
+.venv/Scripts/python.exe -m cadenza_backend.evaluation.three_d_live_evaluation --live --approval project_details/v2-approval.json --study project_details/v2-study.sqlite3 --output project_details/v2-smoke --case LRV01 --no-followups --batch-attempts 2 --batch-usd 0.50
+.venv/Scripts/python.exe -m cadenza_backend.evaluation.three_d_live_evaluation --inspect-study --study project_details/v2-study.sqlite3
+```
+
+If the approved smoke passes, use the **same study** for the remaining cases
+(`--case LPL01 --case LEN01 --case LFX01 --case LDT01 --case LIM01 --case LIM02`),
+a fresh output folder, `--batch-attempts 18` and `--batch-usd 2.50`. Do not use a
+new study to reset allowance. Reservations persist across batches and are never
+refunded after uncertain outcomes. Caps are local conservative estimates, not
+an account-wide provider spending limit. There are no automatic retries or
+fallback models. Changing source/inputs invalidates the approval.
+
+An unfinished or stopped study blocks another batch. Inspect first; only after
+confirming the previous owner is stopped and reviewing uncertain attempts, use
+`--recover-study --study PATH --confirm-owner-stopped --recovery-note "REVIEW NOTE"`.
+Recovery keeps all reservations and attempts. It does not authorize another paid
+run or repair an evidence failure. Keep the journal outside individual outputs.
+
+Open the run's `report.html`; `results.json` includes prompts, per-attempt
+timings, provenance, diagnostics, before/candidate/accepted artifacts, budget
+evidence and unattempted actions. `observer/manifest.json` supplies recorded
+models to the separate read-only viewer. Reports distinguish `live`, `mocked-live`
+and `offline`: mocked transport has no inference charges and establishes no
+model accuracy. Missing response IDs/returned-model metadata remain unknown
+because the current adapter does not expose them. Human review stays pending
+until someone records a verdict. Run native suites sequentially.
+
+Zero-cost verification:
+
+```powershell
+.venv/Scripts/python.exe -m pytest backend/tests/test_three_d_live_evaluation.py backend/tests/test_evaluation_study.py backend/tests/test_evaluation_budget.py backend/tests/test_three_d_acceptance.py backend/tests/test_three_d_acceptance_report.py -q
+```
+
+The local seven-case fake-SDK/native rehearsal and its reports live in ignored
+`project_details/stage_v2_review/`; they do not accompany a clone. The tracked
+pilot, validation tests and CLI do. The legacy evaluator below is unchanged and
+uses its own older coverage and per-run accounting.
+
+## Legacy offline 3D workflow evaluation
 
 From the repository root, with the combined environment and real build123d/OCCT
 dependencies installed:
 
 ```powershell
-.venv/Scripts/python.exe -m cadenza_backend.design_evaluation --split all --repeat 1 --output project_details/evaluation-run
+.venv/Scripts/python.exe -m cadenza_backend.evaluation.design_evaluation --split all --repeat 1 --output project_details/evaluation-run
 .venv/Scripts/python.exe -m pytest backend/tests/test_design_evaluation.py -q
 ```
 

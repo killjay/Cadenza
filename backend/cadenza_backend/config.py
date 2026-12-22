@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     model_draftsman: str = "anthropic:claude-sonnet-5"   # vision: reads sketches
     model_engineer: str = "anthropic:claude-opus-5"
     model_machinist: str = "anthropic:claude-opus-5"
+    agent_models: dict[str, str] = Field(default_factory=dict)
 
     # Effort is per-request on Anthropic models; "high" is the API default and
     # the setting these calls run at. `xhigh` is available and is the right dial
@@ -85,9 +86,10 @@ class Settings(BaseSettings):
 
     # ── provider plumbing ───────────────────────────────────────────────────
 
-    def stage_model(self, stage: str) -> tuple[str, str]:
+    def stage_model(self, stage: str, agent_id: str | None = None) -> tuple[str, str]:
         """(provider, model) for an agent, falling back when the key is missing."""
-        raw = {
+        raw = self.agent_models.get(agent_id, "") if agent_id is not None else ""
+        raw = raw or {
             "coordinator": self.model_coordinator,
             "draftsman": self.model_draftsman,
             "engineer": self.model_engineer,
